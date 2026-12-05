@@ -64,11 +64,7 @@ def analyze_position(
                 "params.max_time_ms must be non-negative when provided; "
                 "use a positive value for a time limit, or 0 / omit for no limit."
             )
-    use_time_limit = (
-        max_time_ms is not None
-        and isinstance(max_time_ms, (int, float))
-        and max_time_ms > 0
-    )
+    use_time_limit = max_time_ms is not None and max_time_ms > 0
 
     seed = params.get("seed", None)
     if seed is not None and seed != "":

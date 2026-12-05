@@ -144,9 +144,8 @@ def pick_moves_nn(
     x = x.unsqueeze(0).to(device)
     x = x.float()
 
-    policy_logits, value = model(x)
+    policy_logits, _ = model(x)
     logits = policy_logits[0]
-    value = value.item()
 
     if temperature <= 0.0:
         probs = torch.softmax(logits, dim=0)

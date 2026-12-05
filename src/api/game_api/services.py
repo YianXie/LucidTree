@@ -5,7 +5,7 @@ from typing import Any
 import torch
 
 from api.common.utils import build_board_from_request, parse_player
-from lucidtree.constants import BLACK_COLOR, KOMI, RULES
+from lucidtree.constants import BLACK_COLOR
 from lucidtree.engine.analysis import analyze_position
 from lucidtree.engine.winrate import generate_winrate
 from lucidtree.go.player import Player
@@ -25,9 +25,9 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
         dict[str, Any]: the analyzed position
     """
     algo = validated_data["algo"]
-    komi = validated_data.get("komi", KOMI)
-    moves = validated_data.get("moves", [])
-    rules = validated_data.get("rules", RULES)
+    komi = validated_data["komi"]
+    moves = validated_data["moves"]
+    rules = validated_data["rules"]
     to_play_text = validated_data["to_play"]
     params = validated_data["params"]
     output = validated_data["output"]

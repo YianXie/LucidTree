@@ -259,37 +259,6 @@ class TestMoveHistory:
 
 
 # ---------------------------------------------------------------------------
-# copy_game_state
-# ---------------------------------------------------------------------------
-
-
-class TestCopyGameState:
-    def test_copy_has_same_positions(self) -> None:
-        board = _board()
-        board.place_move((3, 3), BLACK_COLOR)
-        copy = board.copy_game_state()
-        assert copy.get_move_at_position((3, 3)).get_color() == BLACK_COLOR
-
-    def test_copy_is_independent(self) -> None:
-        board = _board()
-        board.place_move((3, 3), BLACK_COLOR)
-        copy = board.copy_game_state()
-        copy.place_move((4, 4), WHITE_COLOR)
-        assert board.get_move_at_position((4, 4)).is_empty()
-
-    def test_copy_has_same_size(self) -> None:
-        board = _board(9)
-        copy = board.copy_game_state()
-        assert copy.get_size() == 9
-
-    def test_copy_has_same_current_player(self) -> None:
-        board = _board()
-        board.place_move((0, 0), BLACK_COLOR)  # now white's turn
-        copy = board.copy_game_state()
-        assert copy.get_current_player().get_color() == WHITE_COLOR
-
-
-# ---------------------------------------------------------------------------
 # Error cases
 # ---------------------------------------------------------------------------
 

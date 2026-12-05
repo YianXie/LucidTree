@@ -10,7 +10,6 @@ class AnalyzeRequestSerializer(serializers.Serializer):
     Serializer for the analyze requests
 
     Raises:
-        serializers.ValidationError:
         serializers.ValidationError: If the moves are not valid
         serializers.ValidationError: If the color is not valid
         serializers.ValidationError: If the point is not valid
@@ -40,11 +39,6 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         validated: list[tuple[str, str]] = []
 
         for i, item in enumerate(value):
-            if len(item) != 2:
-                raise serializers.ValidationError(
-                    f"Each move must be [color, point]. Error at index {i}."
-                )
-
             color, point = item
             color = str(color).strip().upper()
             point = str(point).strip().upper()

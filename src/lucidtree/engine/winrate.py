@@ -5,7 +5,7 @@ from lucidtree.constants import BOARD_SIZE, PASS_MOVE_POSITION
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
-from lucidtree.nn.agent import get_policy_value, load_model
+from lucidtree.nn.agent import get_policy_value
 from lucidtree.nn.features import value_to_winrate
 from lucidtree.nn.model import PolicyValueNetwork
 
@@ -15,7 +15,7 @@ def generate_winrate(
     *,
     device: torch.device,
     temperature: float,
-    model: PolicyValueNetwork | None = None,
+    model: PolicyValueNetwork,
 ) -> list[dict[str, float]]:
     """
     Generate the winrate based on the given board
@@ -24,13 +24,11 @@ def generate_winrate(
         board (Board): the board to generate winrate
         device (torch.device): the device to use (e.g., cpu)
         temperature (float): the temperature to apply to the neural network
-        model (PolicyValueNetwork | None): the nn model, initialize one if not given
+        model (PolicyValueNetwork): the nn model
 
     Returns:
         dict[str, float]: the winrate in the format {black: x, white: x}
     """
-    if model is None or not isinstance(model, PolicyValueNetwork):
-        model = load_model()
     board = Board(BOARD_SIZE, Player.black(), Player.white())
 
     winrates = []

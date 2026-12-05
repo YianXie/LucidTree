@@ -292,7 +292,5 @@ def next_best_moves(
     player = max_player if isMax else min_player
     color = player.get_color()
     moves = _legal_moves_including_pass(board, color)
-    if not moves:
-        return [PASS_MOVE_POSITION]
     fallback = moves[0]
     return [_move_to_position(fallback)]

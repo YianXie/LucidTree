@@ -4,9 +4,6 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
-
 from lucidtree.constants import (
     BLACK_COLOR,
     EMPTY_COLOR,
@@ -63,8 +60,6 @@ class Board:
         self._consecutive_passes: int = 0
         self._is_terminate: bool = False
         self._move_history: list[dict[str, Any]] = []
-        self._running = False
-        self._thread = None
 
     def get_current_player(self) -> Player:
         """
@@ -126,8 +121,8 @@ class Board:
         in place, so sharing is safe and saves a dict copy per move of history
         on every simulation. If an entry ever becomes mutable, copy it here.
 
-        Unlike `copy_game_state`, the copy gets its own players. That is what
-        `deepcopy` did, and what the search depends on.
+        The copy gets its own players. That is what `deepcopy` did, and what
+        the search depends on.
 
         Returns:
             Board: an independent copy of this board's game state
@@ -166,30 +161,6 @@ class Board:
         new_board._consecutive_passes = self._consecutive_passes
         new_board._is_terminate = self._is_terminate
         new_board._move_history = list(self._move_history)
-        new_board._running = self._running
-        new_board._thread = self._thread
-        return new_board
-
-    def copy_game_state(self) -> Board:
-        """
-        Create a plain Board copy with the same game state.
-
-        Use this when passing the board to algorithms that need to deepcopy
-        (e.g. MCTS), since InteractiveBoard contains pygame objects that
-        cannot be deepcopied.
-
-        Returns:
-            Board: a plain Board with the same game state
-        """
-        new_board = Board(self.size, self.black_player, self.white_player)
-        new_board.current_player = self.current_player
-        new_board._ko_positions = self._ko_positions
-        new_board._consecutive_passes = self._consecutive_passes
-        new_board._is_terminate = self._is_terminate
-        new_board._move_history = [dict(m) for m in self._move_history]
-        for row in range(self.size):
-            for col in range(self.size):
-                new_board.state[row][col].set_color(self.state[row][col].get_color())
         return new_board
 
     def get_nth_move(self, index: int) -> Move | None:
@@ -717,64 +688,6 @@ class Board:
         white_territories += komi
 
         return (black_territories, white_territories)
-
-    def print_ascii_board(self) -> None:
-        """
-        Print the ascii board in the terminal
-        """
-        print()
-        for row in self.state:
-            for move in row:
-                color = move.get_color()
-                print(
-                    "B"
-                    if color == BLACK_COLOR
-                    else "W"
-                    if color == WHITE_COLOR
-                    else ".",
-                    end=" ",
-                )
-            print()
-        print()
-
-    def show_board(self) -> None:
-        """
-        Display the board
-        """
-        fig = plt.figure(figsize=[9, 9])
-        fig.patch.set_facecolor((0.85, 0.64, 0.125))
-        ax = fig.add_subplot(111)
-        ax.set_axis_off()
-
-        for x in range(self.size):
-            ax.plot([x, x], [0, self.size - 1], "k")
-        for y in range(self.size):
-            ax.plot([0, self.size - 1], [y, y], "k")
-        ax.set_position((0.0, 0.0, 1.0, 1.0))
-
-        for row in self.state:
-            for move in row:
-                if move.is_empty():
-                    continue
-                moveRow, moveCol = move.get_position()
-                color = (
-                    "black"
-                    if move.get_color() == BLACK_COLOR
-                    else "white"
-                    if move.get_color() == WHITE_COLOR
-                    else "empty"
-                )
-
-                circle = patches.Circle(
-                    (moveCol, self.size - moveRow - 1),
-                    radius=0.4,
-                    color=color,
-                    zorder=3,
-                )
-                ax.add_patch(circle)
-
-        ax.set_aspect("equal", adjustable="box")
-        plt.show()
 
     def __eq__(self, other: object, /) -> bool:
         """
