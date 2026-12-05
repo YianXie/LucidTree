@@ -31,18 +31,14 @@ jobs:
               run: |
                   uv run ruff check
 
-            - name: Run isort
+            - name: Run Ruff format check
               run: |
-                  uv run isort --check-only --diff .
+                  uv run ruff format --check .
 
-            - name: Run Mypy
+            - name: Run ty
               run: |
-                  uv run mypy . --show-error-context --pretty
+                  uv run ty check
 
             - name: Run pip-audit
               run: |
                   uv run pip-audit
-
-            - name: Run bandit
-              run: |
-                  uv run bandit -c pyproject.toml -r .

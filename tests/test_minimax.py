@@ -7,8 +7,7 @@ import pytest
 from lucidtree.constants import BLACK_COLOR, WHITE_COLOR
 from lucidtree.go.board import Board
 from lucidtree.go.player import Player
-from lucidtree.minimax.search import (evaluate, game_is_over_by_passes,
-                                      next_best_moves)
+from lucidtree.minimax.search import evaluate, game_is_over_by_passes, next_best_moves
 
 # fmt: on
 

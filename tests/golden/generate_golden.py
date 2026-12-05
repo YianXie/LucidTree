@@ -207,7 +207,7 @@ def main() -> None:
     """
     print(f"Generating golden master at N={NUM_SIMULATIONS}, c_puct={C_PUCT}")
     print(f"positions={len(POSITIONS)}, threads=1, device=cpu\n")
-    # Typed as Any so mypy does not try to match the keys against
+    # Typed as Any so the type checker does not try to match the keys against
     # savez_compressed's keyword-only parameters.
     data: dict[str, Any] = dict(compute_golden(verbose=True))
     np.savez_compressed(GOLDEN_PATH, **data)

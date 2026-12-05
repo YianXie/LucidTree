@@ -23,12 +23,11 @@ uv run pytest tests/test_board_rules.py -v                # Single file
 uv run pytest tests/test_board_rules.py::test_function -v # Single test
 
 # Code quality (all run in CI)
-make format      # ruff format + isort
-uv run ruff check .
-uv run isort --check-only --diff .
-uv run mypy . --show-error-codes
+make format      # ruff import sort + ruff format
+uv run ruff check .          # lint, incl. import sorting (I) and bandit rules (S)
+uv run ruff format --check .
+uv run ty check              # type checking (config in [tool.ty] in pyproject.toml)
 uv run pip-audit
-uv run bandit -c pyproject.toml -r .
 
 # Run all CI checks locally
 make ci-local

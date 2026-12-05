@@ -21,8 +21,7 @@ import random
 import pytest
 import torch
 
-from lucidtree.constants import (BLACK_COLOR, CHANNEL_SIZE, EMPTY_COLOR,
-                                 WHITE_COLOR)
+from lucidtree.constants import BLACK_COLOR, CHANNEL_SIZE, EMPTY_COLOR, WHITE_COLOR
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import InvalidColorError
 from lucidtree.go.move import Move

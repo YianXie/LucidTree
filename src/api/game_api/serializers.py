@@ -5,7 +5,7 @@ PLAYER_CHOICES = ("B", "W")
 RULE_CHOICES = ("japanese", "chinese")
 
 
-class AnalyzeRequestSerializer(serializers.Serializer):  # type: ignore
+class AnalyzeRequestSerializer(serializers.Serializer):
     """
     Serializer for the analyze requests
 
@@ -64,7 +64,7 @@ class AnalyzeRequestSerializer(serializers.Serializer):  # type: ignore
         return validated
 
 
-class WinrateRequestSerializer(serializers.Serializer):  # type: ignore
+class WinrateRequestSerializer(serializers.Serializer):
     """
     Serializer for the winrate requests
     """
@@ -80,7 +80,7 @@ class WinrateRequestSerializer(serializers.Serializer):  # type: ignore
     params = serializers.DictField(required=False)
 
 
-class AnalyzeResponseSerializer(serializers.Serializer):  # type: ignore
+class AnalyzeResponseSerializer(serializers.Serializer):
     """
     Serializer for the analyze responses
     """
@@ -90,7 +90,7 @@ class AnalyzeResponseSerializer(serializers.Serializer):  # type: ignore
     stats = serializers.DictField(required=True)
 
 
-class WinrateResponseSerializer(serializers.Serializer):  # type: ignore
+class WinrateResponseSerializer(serializers.Serializer):
     """
     Serializer for the generated winrate responses
     """

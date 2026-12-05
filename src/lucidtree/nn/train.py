@@ -97,7 +97,7 @@ def train_one_epoch(
             logger.error("NaN in policy logits at epoch %d", epoch)
             break
 
-        scaler.scale(loss).backward()  # type: ignore
+        scaler.scale(loss).backward()
         pending_step = True
 
         if (idx + 1) % gradient_accumulation_steps == 0:

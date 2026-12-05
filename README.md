@@ -468,7 +468,7 @@ To add more tests, simply add a new Python file in the `tests/` directory. Note 
 
 ## CI/CD
 
-This project uses GitHub Actions for continuous integration. The `ci.yml` workflow runs on every push and pull request, performing code quality checks including Ruff linting, Mypy type checking, isort import sorting validation, and pip-audit security scanning. The `tests.yml` workflow runs pytest tests on pushes to the main branch and all pull requests targeting main, ensuring that all tests pass before code is merged.
+This project uses GitHub Actions for continuous integration. The `ci.yml` workflow runs on every push and pull request, performing code quality checks including Ruff linting (with import sorting and flake8-bandit security rules), Ruff format checking, ty type checking, and pip-audit dependency scanning. The `tests.yml` workflow runs pytest tests on pushes to the main branch and all pull requests targeting main, ensuring that all tests pass before code is merged.
 
 ## License
 

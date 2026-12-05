@@ -7,8 +7,7 @@ from typing import Any
 import torch
 
 from lucidtree.common.paths import get_project_root
-from lucidtree.constants import (KOMI, PASS_INDEX, PASS_MOVE_POSITION, RULES,
-                                 WHITE_COLOR)
+from lucidtree.constants import KOMI, PASS_INDEX, PASS_MOVE_POSITION, RULES, WHITE_COLOR
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import index_to_row_col
 from lucidtree.go.move import Move

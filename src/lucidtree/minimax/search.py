@@ -3,8 +3,14 @@
 import time
 from typing import Any
 
-from lucidtree.constants import (BLACK_COLOR, INFINITY, KOMI,
-                                 PASS_MOVE_POSITION, RULES, WHITE_COLOR)
+from lucidtree.constants import (
+    BLACK_COLOR,
+    INFINITY,
+    KOMI,
+    PASS_MOVE_POSITION,
+    RULES,
+    WHITE_COLOR,
+)
 from lucidtree.go.board import Board
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
@@ -249,7 +255,7 @@ def next_best_moves(
             rules=rules,
             deadline=None,
         )
-        assert ok and scored  # nosec
+        assert ok and scored  # noqa: S101
         if stats_out is not None:
             stats_out["search_depth_reached"] = depth
         return _top_positions_from_scores(scored, isMax, include_top_moves)

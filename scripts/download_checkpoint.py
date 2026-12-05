@@ -8,6 +8,6 @@ CHECKPOINT_PATH = "./models/latest.pt"
 
 checkpoint_path = Path(CHECKPOINT_PATH)
 checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-urllib.request.urlretrieve(CHECKPOINT_URL, checkpoint_path)  # nosec
+urllib.request.urlretrieve(CHECKPOINT_URL, checkpoint_path)  # noqa: S310
 
 print(f"Downloaded checkpoint to {checkpoint_path}")

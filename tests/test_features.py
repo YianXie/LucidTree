@@ -1,7 +1,6 @@
 # fmt: off
 
-from lucidtree.constants import (BLACK_COLOR, BOARD_SIZE, CHANNEL_SIZE,
-                                 WHITE_COLOR)
+from lucidtree.constants import BLACK_COLOR, BOARD_SIZE, CHANNEL_SIZE, WHITE_COLOR
 from lucidtree.go.board import Board
 from lucidtree.go.player import Player
 from lucidtree.nn.features import encode_board

@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urljoin, urlparse
 
-import requests  # type: ignore
+import requests
 from bs4 import BeautifulSoup
-from requests.adapters import HTTPAdapter  # type:ignore
+from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 BASE_URL = "http://gokifu.com/index.php"
@@ -86,8 +86,8 @@ def iter_download_links_from_page(html: str, page_url: str) -> list[str]:
         abs_url = urljoin(page_url, href)  # type: ignore
 
         # Keep only .sgf links (best-effort)
-        if SGF_EXT_RE.search(abs_url):  # type: ignore
-            links.append(abs_url)  # type: ignore
+        if SGF_EXT_RE.search(abs_url):
+            links.append(abs_url)
 
     # De-duplicate while preserving order
     seen = set()
@@ -103,7 +103,7 @@ def fetch_text(session: requests.Session, url: str, timeout_s: float) -> str:
     r = session.get(url, timeout=timeout_s)
     r.raise_for_status()
     # requests will guess encoding; BeautifulSoup can usually handle it anyway
-    return r.text  # type: ignore
+    return r.text
 
 
 def download_file(

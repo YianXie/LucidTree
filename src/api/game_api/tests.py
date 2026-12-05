@@ -216,6 +216,7 @@ class TestAnalyzeView:
     def test_valid_request_returns_200(self, _mock: Any, api_client: APIClient) -> None:
         response = self._post(api_client, _valid_payload())
         assert response.status_code == 200
+        assert response.data is not None
         assert "top_moves" in response.data
 
     @patch("api.game_api.services.analyze", side_effect=RuntimeError("internal secret"))
@@ -226,4 +227,5 @@ class TestAnalyzeView:
         response = self._post(api_client, _valid_payload())
         assert response.status_code == 500
         assert "internal secret" not in str(response.data)
+        assert response.data is not None
         assert "detail" in response.data

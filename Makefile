@@ -24,7 +24,7 @@ test:
 # Format code
 format:
 	@echo "Formatting code..."
-	uv run ruff format . && uv run isort .
+	uv run ruff check . --select I --fix && uv run ruff format .
 
 # Run all CI checks locally
 ci-local:

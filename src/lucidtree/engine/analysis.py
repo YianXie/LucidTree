@@ -9,12 +9,16 @@ import torch
 
 from lucidtree.constants import BOARD_SIZE
 from lucidtree.go.board import Board
-from lucidtree.go.coordinates import (gtp_to_index, gtp_to_row_col,
-                                      row_col_to_gtp)
+from lucidtree.go.coordinates import gtp_to_index, gtp_to_row_col, row_col_to_gtp
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
-from lucidtree.nn.agent import (get_policy_value, load_model, pick_moves_mcts,
-                                pick_moves_minimax, pick_moves_nn)
+from lucidtree.nn.agent import (
+    get_policy_value,
+    load_model,
+    pick_moves_mcts,
+    pick_moves_minimax,
+    pick_moves_nn,
+)
 from lucidtree.nn.features import value_to_winrate
 from lucidtree.nn.model import PolicyValueNetwork
 
@@ -164,7 +168,7 @@ def analyze_position(
                     current_player = original_player
                     for _ in range(prediction_graph_lengths):  # type: ignore
                         board.place_move(next_best_move, current_player.get_color())
-                        current_player = current_player.opponent  # type: ignore
+                        current_player = cast(Player, current_player.opponent)
                         next_best_move = pick_moves_mcts(
                             board, current_player, **mcts_kw
                         )[0][0]
@@ -212,7 +216,7 @@ def analyze_position(
                     current_player = original_player
                     for _ in range(prediction_graph_lengths):  # type: ignore
                         board.place_move(next_best_move, current_player.get_color())
-                        current_player = current_player.opponent  # type: ignore
+                        current_player = cast(Player, current_player.opponent)
                         next_best_move = pick_moves_nn(
                             model=checkpoint_model, board=board, **nn_kw_single
                         )[0]
@@ -259,7 +263,7 @@ def analyze_position(
                     current_player = original_player
                     for _ in range(prediction_graph_lengths):  # type: ignore
                         board.place_move(next_best_move, current_player.get_color())
-                        current_player = current_player.opponent  # type: ignore
+                        current_player = cast(Player, current_player.opponent)
                         next_best_move = pick_moves_minimax(
                             board, current_player, **mm_kw_single
                         )[0]
@@ -296,7 +300,7 @@ def analyze_position(
             temperature=policy_softmax_temperature,
         )
         if include_policy:
-            policy = policy.tolist()  # type: ignore
+            policy = policy.tolist()
             stats["policy"] = policy
             for top_move_gtp in top_moves_gtp:
                 top_move_gtp["policy"] = policy[gtp_to_index(top_move_gtp["move"])]

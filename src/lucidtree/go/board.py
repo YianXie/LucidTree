@@ -7,10 +7,20 @@ from typing import Any
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 
-from lucidtree.constants import (BLACK_COLOR, EMPTY_COLOR, KOMI,
-                                 PASS_MOVE_POSITION, RULES, WHITE_COLOR)
-from lucidtree.go.exceptions import (GameOverError, IllegalMoveError,
-                                     InvalidColorError, InvalidCoordinateError)
+from lucidtree.constants import (
+    BLACK_COLOR,
+    EMPTY_COLOR,
+    KOMI,
+    PASS_MOVE_POSITION,
+    RULES,
+    WHITE_COLOR,
+)
+from lucidtree.go.exceptions import (
+    GameOverError,
+    IllegalMoveError,
+    InvalidColorError,
+    InvalidCoordinateError,
+)
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 from lucidtree.go.rules import Rules

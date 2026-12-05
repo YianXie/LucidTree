@@ -15,8 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from scripts.collect_positions import (SKIP, SPREAD_POINTS, build_position,
-                                       default_positions, load_positions)
+from scripts.collect_positions import (
+    SKIP,
+    SPREAD_POINTS,
+    build_position,
+    default_positions,
+    load_positions,
+)
 
 # fmt: on
 

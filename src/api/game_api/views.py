@@ -8,10 +8,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView, Request
 
 from api.game_api import services
-from api.game_api.serializers import (AnalyzeRequestSerializer,
-                                      AnalyzeResponseSerializer,
-                                      WinrateRequestSerializer,
-                                      WinrateResponseSerializer)
+from api.game_api.serializers import (
+    AnalyzeRequestSerializer,
+    AnalyzeResponseSerializer,
+    WinrateRequestSerializer,
+    WinrateResponseSerializer,
+)
 from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
@@ -19,7 +21,7 @@ from lucidtree.go.exceptions import BadRequestError
 logger = logging.getLogger(__name__)
 
 
-class HealthView(APIView):  # type: ignore
+class HealthView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
 
@@ -33,7 +35,7 @@ class HealthView(APIView):  # type: ignore
         )
 
 
-class AnalyzeView(APIView):  # type: ignore
+class AnalyzeView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
 
@@ -58,7 +60,7 @@ class AnalyzeView(APIView):  # type: ignore
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
 
-class WinrateView(APIView):  # type: ignore
+class WinrateView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
 

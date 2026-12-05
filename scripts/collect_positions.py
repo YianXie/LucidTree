@@ -36,7 +36,7 @@ from lucidtree.go.board import Board
 from lucidtree.go.player import Player
 
 # The JSON token for a pass move. Named SKIP rather than PASS because
-# bandit's B105 check flags any constant whose name contains "pass".
+# ruff's S105 (flake8-bandit) check flags any constant whose name contains "pass".
 SKIP = "pass"
 Moves = list[Any]
 

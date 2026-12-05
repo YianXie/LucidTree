@@ -31,30 +31,30 @@ echo "=================="
 echo "Installing backend dependencies..."
 uv sync --dev
 
+# Run Ruff lint (includes import sorting and flake8-bandit security rules)
+echo "Linting with Ruff..."
+if uv run ruff check .; then
+    print_status "Ruff lint passed"
+else
+    print_error "Ruff lint failed. Run 'uv run ruff check . --fix' to fix."
+    exit 1
+fi
+
 # Run Ruff formatting check
 echo "Checking code formatting with Ruff..."
-if uv run ruff check .; then
+if uv run ruff format --check .; then
     print_status "Ruff formatting check passed"
 else
-    print_error "Ruff formatting check failed. Run 'ruff check . --fix' to fix."
+    print_error "Ruff formatting check failed. Run 'make format' to fix."
     exit 1
 fi
 
-# Run isort import sorting check
-echo "Checking import sorting with isort..."
-if uv run isort --check-only --diff .; then
-    print_status "isort import sorting check passed"
+# Run ty type checking
+echo "Static type checking with ty..."
+if uv run ty check; then
+    print_status "ty type checking passed"
 else
-    print_error "isort import sorting check failed. Run 'isort .' to fix."
-    exit 1
-fi
-
-# Run Ruff formatting check
-echo "Static type checking with mypy"
-if uv run mypy . --show-error-codes; then
-    print_status "mypy type checking passed"
-else
-    print_error "mypy type checking failed."
+    print_error "ty type checking failed."
     exit 1
 fi
 
@@ -64,15 +64,6 @@ if uv run pip-audit; then
     print_status "pip audit passed"
 else
     print_error "pip audit found issues."
-    exit 1
-fi
-
-# Run bandit
-echo "Running bandit..."
-if uv run bandit -c pyproject.toml -r .; then
-    print_status "bandit security check passed"
-else
-    print_error "bandit security check found issues."
     exit 1
 fi
 
