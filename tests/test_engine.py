@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from lucidtree.constants import BOARD_SIZE
-from lucidtree.engine.analysis import analyze_position
+from lucidtree.engine.analysis import _prediction_graphs, analyze_position
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
@@ -244,3 +244,30 @@ class TestAnalyzePositionMinimax:
         )
         assert "elapsed_ms" in result["stats"]
         assert isinstance(result["stats"]["elapsed_ms"], float)
+
+
+class TestPredictionGraphs:
+    def test_records_follow_ups_and_restores_board(self) -> None:
+        black, white = Player.black(), Player.white()
+        black.opponent, white.opponent = white, black
+        board = Board(BOARD_SIZE, black, white)
+        board.place_move((9, 9), black.get_color())  # white to move
+        snapshot = [[m.get_color() for m in row] for row in board.state]
+
+        seen: list[tuple[int, int]] = []
+
+        def pick_next(player: Player) -> tuple[int, int]:
+            # Deterministic, always-empty point that depends on the move number.
+            seen.append((player.get_color(), len(board.get_all_moves())))
+            return (0, len(board.get_all_moves()))
+
+        graphs = _prediction_graphs(board, [(3, 3), (15, 15)], 2, pick_next)
+
+        assert graphs == [[(0, 2), (0, 3)], [(0, 2), (0, 3)]]
+        # Picks alternate sides, starting with the player after the top move.
+        assert [color for color, _ in seen] == [
+            black.get_color(),
+            white.get_color(),
+        ] * 2
+        assert [[m.get_color() for m in row] for row in board.state] == snapshot
+        assert board.get_current_player() is white

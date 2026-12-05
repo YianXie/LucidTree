@@ -1,6 +1,5 @@
 import torch
 
-from api.common.utils import parse_move, parse_player
 from lucidtree.constants import BOARD_SIZE, PASS_MOVE_POSITION
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import BadRequestError
@@ -11,17 +10,18 @@ from lucidtree.nn.model import PolicyValueNetwork
 
 
 def generate_winrate(
-    moves: list[list[str]],
+    moves: list[tuple[int, tuple[int, int]]],
     *,
     device: torch.device,
     temperature: float,
     model: PolicyValueNetwork,
 ) -> list[dict[str, float]]:
     """
-    Generate the winrate based on the given board
+    Generate the winrate after each move of a game
 
     Args:
-        board (Board): the board to generate winrate
+        moves (list[tuple[int, tuple[int, int]]]): parsed moves as (color, (row, col)),
+            with PASS_MOVE_POSITION for a pass
         device (torch.device): the device to use (e.g., cpu)
         temperature (float): the temperature to apply to the neural network
         model (PolicyValueNetwork): the nn model
@@ -32,15 +32,12 @@ def generate_winrate(
     board = Board(BOARD_SIZE, Player.black(), Player.white())
 
     winrates = []
-    for color_text, points_text in moves:
-        player = parse_player(color_text)
-        move_position = parse_move(points_text)
-
+    for color, move_position in moves:
         try:
             if move_position == PASS_MOVE_POSITION:
                 board.pass_move()
             else:
-                board.place_move(move_position, player.get_color())
+                board.place_move(move_position, color)
         except Exception as e:
             raise BadRequestError(f"Invalid move: {e}")
 

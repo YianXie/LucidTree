@@ -2,6 +2,7 @@
 
 import random
 import time
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -23,6 +24,34 @@ from lucidtree.nn.features import value_to_winrate
 from lucidtree.nn.model import PolicyValueNetwork
 
 # fmt: on
+
+
+def _prediction_graphs(
+    board: Board,
+    top_moves: list[tuple[int, int]],
+    length: int,
+    pick_next: Callable[[Player], tuple[int, int]],
+) -> list[list[tuple[int, int]]]:
+    """
+    For each top move, play it and then `length` follow-up moves chosen by
+    `pick_next(player_to_move)`, recording the follow-ups. The board is
+    restored afterwards.
+    """
+    graphs: list[list[tuple[int, int]]] = []
+    original_player = board.get_current_player()
+    for move in top_moves:
+        graph: list[tuple[int, int]] = []
+        next_best_move = move
+        current_player = original_player
+        for _ in range(length):
+            board.place_move(next_best_move, current_player.get_color())
+            current_player = cast(Player, current_player.opponent)
+            next_best_move = pick_next(current_player)
+            graph.append(next_best_move)
+        for _ in range(length):
+            board.undo()
+        graphs.append(graph)
+    return graphs
 
 
 def analyze_position(
@@ -119,9 +148,14 @@ def analyze_position(
             select_by = params.get("select_by", "visit_count")
             include_visits = output.get("include_visits", True)
 
+            # Load once: every search below (and the policy/winrate block) reuses it.
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            model = load_model(model=model_name, device=device)
+            policy_device = device
+
             mcts_stats: dict[str, Any] = {}
             mcts_kw: dict[str, Any] = {
-                "model": model_name,
+                "model": model,
                 "num_simulations": num_simulations,
                 "c_puct": c_puct,
                 "dirichlet_alpha": dirichlet_alpha,
@@ -155,25 +189,15 @@ def analyze_position(
                 stats["max_time_ms"] = max_time_ms
 
             if include_prediction_graphs:
-                prediction_graphs: list[list[tuple[int, int]]] = []
-                mcts_kw["include_top_moves"] = 1  # we need only 1 top move
-                original_player = board.get_current_player()
-                for move in top_moves:  # generate prediction graphs for each move
-                    prediction_graphs.append([])
-                    next_best_move = move
-                    current_player = original_player
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.place_move(next_best_move, current_player.get_color())
-                        current_player = cast(Player, current_player.opponent)
-                        next_best_move = pick_moves_mcts(
-                            board, current_player, **mcts_kw
-                        )[0][0]
-                        prediction_graphs[-1].append(
-                            next_best_move
-                        )  # append to the back of the list
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.undo()
-                stats["prediction_graphs"] = prediction_graphs
+                mcts_kw_single: dict[str, Any] = {**mcts_kw, "include_top_moves": 1}
+                stats["prediction_graphs"] = _prediction_graphs(
+                    board,
+                    top_moves,
+                    cast(int, prediction_graph_lengths),
+                    lambda player: (
+                        pick_moves_mcts(board, player, **mcts_kw_single)[0][0]
+                    ),
+                )
 
         case "nn":
             model_name = params.get("model", "latest")
@@ -203,23 +227,15 @@ def analyze_position(
             }
 
             if include_prediction_graphs:
-                nn_prediction_graphs: list[list[tuple[int, int]]] = []
                 nn_kw_single = {**nn_kw, "include_top_moves": 1}
-                original_player = board.get_current_player()
-                for move in top_moves:
-                    nn_prediction_graphs.append([])
-                    next_best_move = move
-                    current_player = original_player
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.place_move(next_best_move, current_player.get_color())
-                        current_player = cast(Player, current_player.opponent)
-                        next_best_move = pick_moves_nn(
-                            model=checkpoint_model, board=board, **nn_kw_single
-                        )[0]
-                        nn_prediction_graphs[-1].append(next_best_move)
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.undo()
-                stats["prediction_graphs"] = nn_prediction_graphs
+                stats["prediction_graphs"] = _prediction_graphs(
+                    board,
+                    top_moves,
+                    cast(int, prediction_graph_lengths),
+                    lambda _player: pick_moves_nn(
+                        model=checkpoint_model, board=board, **nn_kw_single
+                    )[0],
+                )
 
         case "minimax":
             depth = params.get("depth", 3)
@@ -250,23 +266,13 @@ def analyze_position(
                 stats["max_time_ms"] = max_time_ms
 
             if include_prediction_graphs:
-                mm_prediction_graphs: list[list[tuple[int, int]]] = []
                 mm_kw_single = {**mm_kw, "include_top_moves": 1, "stats_out": None}
-                original_player = board.get_current_player()
-                for move in top_moves:
-                    mm_prediction_graphs.append([])
-                    next_best_move = move
-                    current_player = original_player
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.place_move(next_best_move, current_player.get_color())
-                        current_player = cast(Player, current_player.opponent)
-                        next_best_move = pick_moves_minimax(
-                            board, current_player, **mm_kw_single
-                        )[0]
-                        mm_prediction_graphs[-1].append(next_best_move)
-                    for _ in range(prediction_graph_lengths):  # type: ignore
-                        board.undo()
-                stats["prediction_graphs"] = mm_prediction_graphs
+                stats["prediction_graphs"] = _prediction_graphs(
+                    board,
+                    top_moves,
+                    cast(int, prediction_graph_lengths),
+                    lambda player: pick_moves_minimax(board, player, **mm_kw_single)[0],
+                )
 
         case _:
             raise BadRequestError(f"Invalid algorithm {algo}")

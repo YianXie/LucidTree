@@ -4,7 +4,7 @@ from typing import Any
 
 import torch
 
-from api.common.utils import build_board_from_request, parse_player
+from api.common.utils import build_board_from_request, parse_move, parse_player
 from lucidtree.constants import BLACK_COLOR
 from lucidtree.engine.analysis import analyze_position
 from lucidtree.engine.winrate import generate_winrate
@@ -81,6 +81,12 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
 
     return {
         "winrate": generate_winrate(
-            moves, device=device, temperature=temperature, model=model
+            [
+                (parse_player(color).get_color(), parse_move(point))
+                for color, point in moves
+            ],
+            device=device,
+            temperature=temperature,
+            model=model,
         )
     }

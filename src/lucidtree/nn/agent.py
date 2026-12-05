@@ -70,7 +70,10 @@ def load_model(
 
 @torch.no_grad()
 def pick_moves_mcts(
-    board: Board, to_play: Player, model: Path | str | None = None, **kwargs: Any
+    board: Board,
+    to_play: Player,
+    model: PolicyValueNetwork | Path | str | None = None,
+    **kwargs: Any,
 ) -> tuple[list[tuple[int, int]], list[int]]:
     """
     Pick the next best move given the board, model, device, and temperature using the MCTS algorithm
@@ -78,7 +81,8 @@ def pick_moves_mcts(
     Args:
         board (Board): the current board state
         to_play (Player): the player to play
-        model (Path | str | None, optional): the path to the model to load. Defaults to None.
+        model (PolicyValueNetwork | Path | str | None, optional): the model, or the path to the
+            model to load. Defaults to None. A PolicyValueNetwork is used as-is.
             If None, loads the default model from the models directory (latest.pt).
             If a string, it is assumed to be the name of the model and is loaded from the models directory.
             If a Path, it is assumed to be the path to the model and is loaded from the given path.
@@ -137,21 +141,7 @@ def pick_moves_nn(
             torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
         )
 
-    model.eval()
-    model = model.to(device)
-
-    x = encode_board(board)
-    x = x.unsqueeze(0).to(device)
-    x = x.float()
-
-    policy_logits, _ = model(x)
-    logits = policy_logits[0]
-
-    if temperature <= 0.0:
-        probs = torch.softmax(logits, dim=0)
-    else:
-        probs = torch.softmax(logits / temperature, dim=0)
-
+    probs, _ = get_policy_value(model, board, device=device, temperature=temperature)
     order = torch.argsort(probs, descending=True).tolist()
 
     top_moves = []

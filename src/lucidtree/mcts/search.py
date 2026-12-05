@@ -13,6 +13,7 @@ from lucidtree.go.coordinates import index_to_row_col
 from lucidtree.go.player import Player
 from lucidtree.mcts.node import EvalCache, Node
 from lucidtree.nn.agent import load_model
+from lucidtree.nn.model import PolicyValueNetwork
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +23,16 @@ class MCTS:
     A Monte Carlo Tree Search algorithm
     """
 
-    def __init__(self, model: Path | str | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self, model: PolicyValueNetwork | Path | str | None = None, **kwargs: Any
+    ) -> None:
         """
         Initialize a Monte Carlo Tree Search program
 
         Args:
-            model (Path | str | None, optional): the path to the model to load. Defaults to None.
+            model (PolicyValueNetwork | Path | str | None, optional): the model, or the path to
+                the model to load. Defaults to None.
+                If a PolicyValueNetwork, it is used as-is (it must already be on `device`).
                 If None, loads the default model from the models directory.
                 If a string, it is assumed to be the name of the model and is loaded from the models directory.
                 If a Path, it is assumed to be the path to the model and is loaded from the given path.
@@ -36,7 +41,11 @@ class MCTS:
         self.device = kwargs.get(
             "device", torch.device("cuda" if torch.cuda.is_available() else "cpu")
         )
-        self.model = load_model(model=model, device=self.device)
+        self.model = (
+            model
+            if isinstance(model, PolicyValueNetwork)
+            else load_model(model=model, device=self.device)
+        )
         self.model.eval()
         self.simulations_run = 0
         self.cache_stats: dict[str, int] = {"hits": 0, "misses": 0}
