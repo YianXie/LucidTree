@@ -157,9 +157,8 @@ Flow: `views.py` → `services.analyze()` / `services.winrate()` → builds a `B
 list → runs the selected algorithm → serializes results. `BadRequestError` maps to HTTP 400;
 anything else is logged and returns HTTP 500.
 
-Django settings use SQLite unconditionally (`src/api/api/settings.py`) — `dj-database-url` and
-`psycopg2` are installed dependencies but nothing reads `DATABASE_URL` yet, so pointing the app
-at PostgreSQL requires wiring it up first. Production serving uses gunicorn + whitenoise
+Django settings use SQLite unconditionally (`src/api/api/settings.py`); there is no Postgres
+driver or `DATABASE_URL` handling. Production serving uses gunicorn + whitenoise
 (see `render-build.sh`); CORS/ALLOWED_HOSTS are hardcoded for localhost,
 `lucidtree.onrender.com`, and `api.lucidtree.org`.
 
@@ -182,5 +181,4 @@ Copy `src/api/.env.example` to `src/api/.env`:
 ENVIRONMENT=""     # "development" for local dev; anything else (default) is treated as production
 SECRET_KEY=""      # required unless ENVIRONMENT=development, which falls back to an insecure dev key
 ```
-`ENVIRONMENT=development` also turns on `DEBUG`. The CI workflows additionally set
-`DATABASE_URL`, but the settings module currently ignores it.
+`ENVIRONMENT=development` also turns on `DEBUG`.

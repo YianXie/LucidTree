@@ -18,7 +18,6 @@ install:
 # Run tests
 test:
 	@echo "Running tests..."
-	uv pip install -e .
 	uv run pytest
 
 # Format code
@@ -33,7 +32,6 @@ ci-local:
 # Run the Django development server
 runserver:
 	@echo "Running the Django development server..."
-	uv pip install -e .
 	uv run python -m api.manage runserver 9000
 
 # Clean up generated files
