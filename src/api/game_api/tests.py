@@ -7,9 +7,9 @@ import pytest
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
-from api.common.exceptions import BadRequestError
 from api.common.utils import parse_move, parse_player
 from api.game_api.serializers import AnalyzeRequestSerializer
+from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
 

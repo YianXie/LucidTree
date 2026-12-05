@@ -58,10 +58,8 @@ pins `root.N`/`root.W`/`root.P` for 20 fixed positions at `N=2048`; `root.N` mus
 takes ~90s and skips when `models/latest.pt` is absent. Do not regenerate `golden.npz` to
 make a failure go away — a failure means the search changed.
 
-`make lucidtree` still exists and the `lucidtree` console script is declared in
-`pyproject.toml`, but `src/lucidtree/cli/main.py` is currently empty (its contents were
-removed in commit `5094447`), so the command does nothing. There is no working CLI demo —
-exercise the engine through the API or directly from Python.
+There is no CLI or local GUI (the old `cli/` package and the pygame `interactive_board.py`
+were removed) — exercise the engine through the API or directly from Python.
 
 ## Architecture
 
@@ -70,10 +68,8 @@ exercise the engine through the API or directly from Python.
 ```
 src/
   lucidtree/      # Go AI engine (Python)
-    cli/          # Console-script entry point (main.py currently empty)
     common/       # paths.py (project-root lookup), logging.py
     go/           # Board, Move, Player, Rules, Game, coordinates, exceptions
-                  # interactive_board.py = pygame board for local play
     engine/       # analysis.py (algorithm dispatch), winrate.py (per-move winrate)
     mcts/         # Monte Carlo Tree Search (search.py, node.py)
     minimax/      # Alpha-beta pruning
@@ -178,8 +174,7 @@ Conversions live in `src/lucidtree/go/coordinates.py` (`gtp_to_row_col`, `row_co
 `gtp_to_index`, `index_to_gtp`, `row_col_to_index`, `index_to_row_col`).
 
 Key constants (in `src/lucidtree/constants.py`): `BOARD_SIZE=19`, `KOMI=7.5`, `RULES="japanese"`,
-`CHANNEL_SIZE=6`, `NUM_SIMULATIONS=1000`, `EXPLORATION_CONSTANT=1.5`, `MAX_GAME_DEPTH=50`,
-`SHARD_SIZE=50_000`, plus colors `BLACK_COLOR=1` / `WHITE_COLOR=-1` / `EMPTY_COLOR=0`.
+`CHANNEL_SIZE=6`, `SHARD_SIZE=50_000`, plus colors `BLACK_COLOR=1` / `WHITE_COLOR=-1` / `EMPTY_COLOR=0`.
 
 ### Environment Variables
 

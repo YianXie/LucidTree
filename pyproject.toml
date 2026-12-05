@@ -49,9 +49,6 @@ dependencies = [
     "whitenoise>=6.12.0",
 ]
 
-[project.scripts]
-lucidtree = "lucidtree.cli.main:main"
-
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"

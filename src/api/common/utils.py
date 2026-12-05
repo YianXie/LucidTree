@@ -1,7 +1,7 @@
-from api.common.exceptions import BadRequestError
 from lucidtree.constants import BOARD_SIZE, PASS_MOVE_POSITION
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import gtp_to_row_col
+from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 
 

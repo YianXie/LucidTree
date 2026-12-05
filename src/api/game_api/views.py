@@ -7,12 +7,12 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView, Request
 
-from api.common.exceptions import BadRequestError
 from api.game_api import services
 from api.game_api.serializers import (AnalyzeRequestSerializer,
                                       AnalyzeResponseSerializer,
                                       WinrateRequestSerializer,
                                       WinrateResponseSerializer)
+from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
 

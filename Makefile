@@ -1,4 +1,4 @@
-.PHONY: help install test format ci-local lucidtree runserver clean
+.PHONY: help install test format ci-local runserver clean
 
 # Default target
 help:
@@ -7,7 +7,6 @@ help:
 	@echo "  test         - Run all tests"
 	@echo "  format       - Format code"
 	@echo "  ci-local     - Run all CI checks locally"
-	@echo "  lucidtree    - Run the cli main.py file"
 	@echo "  runserver    - Run the Django development server"
 	@echo "  clean        - Clean up generated files"
 
@@ -30,12 +29,6 @@ format:
 # Run all CI checks locally
 ci-local:
 	@./scripts/ci-local.sh
-
-# Run the cli main.py file
-lucidtree:
-	@echo "Running the cli main.py file..."
-	uv pip install -e .
-	lucidtree
 
 # Run the Django development server
 runserver:

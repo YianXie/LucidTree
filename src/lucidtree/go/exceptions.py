@@ -1,11 +1,3 @@
-class InvalidMoveError(Exception):
-    """
-    Exception raised for invalid moves
-    """
-
-    pass
-
-
 class IllegalMoveError(Exception):
     """
     Exception raised for illegal moves

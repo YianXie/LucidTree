@@ -1,9 +1,9 @@
 import torch
 
-from api.common.exceptions import BadRequestError
 from api.common.utils import parse_move, parse_player
 from lucidtree.constants import BOARD_SIZE, PASS_MOVE_POSITION
 from lucidtree.go.board import Board
+from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 from lucidtree.nn.agent import get_policy_value, load_model
 from lucidtree.nn.features import value_to_winrate
