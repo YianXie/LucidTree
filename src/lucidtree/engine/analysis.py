@@ -135,6 +135,8 @@ def analyze_position(
     start = time.perf_counter()
     model: PolicyValueNetwork | None = None
     policy_device: torch.device | None = None
+    include_visits = False  # only MCTS produces visit counts
+    visits: list[int] | None = None
 
     match algo:
         case "mcts":
@@ -325,12 +327,9 @@ def analyze_position(
                 )
                 board.undo()
 
-        try:
-            if include_visits and visits is not None:
-                for i in range(len(top_moves_gtp)):
-                    top_moves_gtp[i]["visits"] = visits[i]
-        except UnboundLocalError:
-            pass
+    if include_visits and visits is not None:
+        for top_move_gtp, visit_count in zip(top_moves_gtp, visits, strict=False):
+            top_move_gtp["visits"] = visit_count
 
     return {
         "top_moves": top_moves_gtp,

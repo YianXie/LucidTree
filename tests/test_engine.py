@@ -271,3 +271,43 @@ class TestPredictionGraphs:
         ] * 2
         assert [[m.get_color() for m in row] for row in board.state] == snapshot
         assert board.get_current_player() is white
+
+
+class TestMctsVisits:
+    @patch("lucidtree.engine.analysis.load_model")
+    @patch(
+        "lucidtree.engine.analysis.pick_moves_mcts",
+        return_value=([(3, 3), (15, 15)], [42, 7]),
+    )
+    def test_visits_attached_without_policy_or_winrate(
+        self, _pick: Any, _load: Any
+    ) -> None:
+        board = _make_board()
+        result = analyze_position(
+            algo="mcts",
+            board=board,
+            komi=7.5,
+            rules="japanese",
+            to_play=board.get_current_player(),
+            params={"num_simulations": 8},
+            output=_output(include_top_moves=2, include_visits=True),
+        )
+        assert [m["visits"] for m in result["top_moves"]] == [42, 7]
+
+    @patch("lucidtree.engine.analysis.load_model")
+    @patch(
+        "lucidtree.engine.analysis.pick_moves_mcts",
+        return_value=([(3, 3)], [42]),
+    )
+    def test_no_visits_when_not_requested(self, _pick: Any, _load: Any) -> None:
+        board = _make_board()
+        result = analyze_position(
+            algo="mcts",
+            board=board,
+            komi=7.5,
+            rules="japanese",
+            to_play=board.get_current_player(),
+            params={"num_simulations": 8},
+            output=_output(include_visits=False),
+        )
+        assert "visits" not in result["top_moves"][0]

@@ -142,6 +142,7 @@ def parse_sgf_files(
         if log and (idx + 1) % gap == 0:
             logger.info(  # type: ignore
                 "Attempted to parse %d games. %d games parsed successfully.",
+                idx + 1,
                 game_parsed,
             )
         if amount is not None and idx + 1 >= start + amount:

@@ -29,6 +29,11 @@ jobs:
               run: |
                   uv sync
 
+            # Without the checkpoint, test_golden.py and the other model-gated tests skip.
+            - name: Download checkpoint
+              run: |
+                  uv run python -m scripts.download_checkpoint
+
             - name: Test with pytest
               run: |
                   find . -type d -name "__pycache__" -prune -exec rm -rf {} +

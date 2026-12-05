@@ -1,5 +1,6 @@
 # fmt: off
 
+import logging
 import tempfile
 from pathlib import Path
 
@@ -8,7 +9,11 @@ from sgfmill import sgf
 
 from lucidtree.constants import BLACK_COLOR, BOARD_SIZE, WHITE_COLOR
 from lucidtree.go.game import Game
-from lucidtree.nn.datasets.sgf_parser import parse_sgf_file, parse_sgf_game
+from lucidtree.nn.datasets.sgf_parser import (
+    parse_sgf_file,
+    parse_sgf_files,
+    parse_sgf_game,
+)
 
 # fmt: on
 
@@ -289,3 +294,18 @@ class TestSGFParsing:
             elif result.startswith("W"):
                 assert game.winner is not None
                 assert game.winner.get_color() == WHITE_COLOR
+
+
+def test_parse_sgf_files_progress_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "a.sgf").write_text("(;GM[1]SZ[19]RE[B+R];B[dd];W[pp])")
+    (tmp_path / "b.sgf").write_text("not an sgf file")
+    logger = logging.getLogger("test_sgf_progress")
+
+    with caplog.at_level(logging.INFO, logger="test_sgf_progress"):
+        games = parse_sgf_files(tmp_path, log=True, logger=logger, gap=2)
+
+    assert len(games) == 1
+    progress = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert progress == ["Attempted to parse 2 games. 1 games parsed successfully."]
