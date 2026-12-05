@@ -4,18 +4,20 @@ import pytest
 
 from lucidtree.constants import BLACK_COLOR, BOARD_SIZE, WHITE_COLOR
 from lucidtree.go.board import Board
-from lucidtree.go.exceptions import GameOverError, IllegalMoveError, InvalidColorError
+from lucidtree.go.exceptions import (
+    GameOverError,
+    IllegalMoveError,
+    InvalidColorError,
+    InvalidCoordinateError,
+)
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 
 # fmt: on
 
-_black = Player("Black", BLACK_COLOR)
-_white = Player("White", WHITE_COLOR)
-
 
 def _board(size: int = BOARD_SIZE) -> Board:
-    return Board(size, _black, _white)
+    return Board(size, Player("Black", BLACK_COLOR), Player("White", WHITE_COLOR))
 
 
 # ---------------------------------------------------------------------------
@@ -276,8 +278,6 @@ class TestBoardErrors:
             board.place_move((0, 0), WHITE_COLOR)
 
     def test_place_out_of_bounds_raises(self) -> None:
-        from lucidtree.go.exceptions import InvalidCoordinateError
-
         board = _board()
         with pytest.raises(InvalidCoordinateError):
             board.place_move((BOARD_SIZE, 0), BLACK_COLOR)

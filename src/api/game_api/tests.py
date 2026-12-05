@@ -9,6 +9,8 @@ from rest_framework.test import APIClient
 
 from api.common.utils import parse_move, parse_player
 from api.game_api.serializers import AnalyzeRequestSerializer
+from api.game_api.services import analyze
+from lucidtree.constants import BLACK_COLOR, PASS_MOVE_POSITION, WHITE_COLOR
 from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
@@ -100,13 +102,9 @@ class TestAnalyzeRequestSerializer:
 
 class TestParsePlayer:
     def test_parse_black(self) -> None:
-        from lucidtree.constants import BLACK_COLOR
-
         assert parse_player("B").get_color() == BLACK_COLOR
 
     def test_parse_white(self) -> None:
-        from lucidtree.constants import WHITE_COLOR
-
         assert parse_player("W").get_color() == WHITE_COLOR
 
     def test_parse_invalid_raises(self) -> None:
@@ -116,8 +114,6 @@ class TestParsePlayer:
 
 class TestParseMove:
     def test_parse_pass(self) -> None:
-        from lucidtree.constants import PASS_MOVE_POSITION
-
         assert parse_move("PASS") == PASS_MOVE_POSITION
 
     def test_parse_a1(self) -> None:
@@ -147,8 +143,6 @@ class TestAnalyzeService:
         return_value=([(3, 3)], []),
     )
     def test_mcts_returns_gtp_move(self, _mock: Any) -> None:
-        from api.game_api.services import analyze
-
         result = analyze(_valid_payload())
         assert "top_moves" in result
         assert result["algorithm"] == "mcts"
@@ -161,8 +155,6 @@ class TestAnalyzeService:
         return_value=([(3, 3)], []),
     )
     def test_analysis_config_affects_mcts_call(self, mock_pick: Any) -> None:
-        from api.game_api.services import analyze
-
         analyze(_valid_payload())
 
         mock_pick.assert_called_once()
@@ -172,8 +164,6 @@ class TestAnalyzeService:
         assert "stats_out" in mock_pick.call_args.kwargs
 
     def test_invalid_move_raises_bad_request(self) -> None:
-        from api.game_api.services import analyze
-
         with pytest.raises(BadRequestError):
             analyze(_valid_payload(moves=[["B", "Z99"]]))
 

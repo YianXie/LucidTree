@@ -5,12 +5,17 @@ from lucidtree.go.board import Board
 from lucidtree.go.exceptions import IllegalMoveError
 from lucidtree.go.player import Player
 
-test_black_player = Player("Black Tester", BLACK_COLOR)
-test_white_player = Player("White Tester", WHITE_COLOR)
+
+def _board() -> Board:
+    return Board(
+        BOARD_SIZE,
+        Player("Black Tester", BLACK_COLOR),
+        Player("White Tester", WHITE_COLOR),
+    )
 
 
 def test_single_stone_capture() -> None:
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Place 3 black pieces
     board.place_move((1, 1), BLACK_COLOR)
@@ -21,14 +26,14 @@ def test_single_stone_capture() -> None:
     board.place_move((2, 1), WHITE_COLOR)
     assert board.get_move_at_position((2, 1)).get_color() == WHITE_COLOR
 
-    # Place 1 black piece to capture the white piece
-    board.place_move((2, 3), BLACK_COLOR)
+    # Place 1 black piece on the last liberty to capture the white piece
+    board.place_move((2, 2), BLACK_COLOR)
 
-    assert board.get_move_at_position((2, 2)).is_empty(), "White should be captured"
+    assert board.get_move_at_position((2, 1)).is_empty(), "White should be captured"
 
 
 def test_group_capture() -> None:
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # White group: two stones connected horizontally
     board.place_move((2, 2), WHITE_COLOR)
@@ -51,7 +56,7 @@ def test_group_capture() -> None:
 
 
 def test_self_suicide_is_illegal() -> None:
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Black stones create an "eye" that white can't place
     board.place_move((1, 1), BLACK_COLOR)
@@ -59,21 +64,16 @@ def test_self_suicide_is_illegal() -> None:
     board.place_move((2, 2), BLACK_COLOR)
     board.place_move((3, 1), BLACK_COLOR)
 
-    prev_board = board.state
-
     # White tries to place_move inside the "eye"
-    with pytest.raises(IllegalMoveError) as excinfo:
+    with pytest.raises(IllegalMoveError):
         board.place_move((2, 1), WHITE_COLOR)
 
-    # Verify we got a ValueError
-    assert excinfo.type is IllegalMoveError
-
     # Confirm the board is unchanged
-    assert prev_board == board.state
+    assert board.get_move_at_position((2, 1)).is_empty()
 
 
 def test_self_suicide_is_legal_if_capture() -> None:
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     white_moves = [
         (1, 1),
@@ -101,7 +101,7 @@ def test_self_suicide_is_legal_if_capture() -> None:
 
 
 def test_simple_ko_prevents_immediate_recap() -> None:
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # White at (1,1)
     board.place_move((1, 1), WHITE_COLOR)
@@ -121,11 +121,8 @@ def test_simple_ko_prevents_immediate_recap() -> None:
     assert board.get_move_at_position((1, 1)).is_empty()
 
     # White attempts immediate recapture at (1,1) (should be illegal by simple ko)
-    with pytest.raises(IllegalMoveError) as excinfo:
+    with pytest.raises(IllegalMoveError):
         board.place_move((1, 1), WHITE_COLOR)
-
-    # Verify we got a ValueError
-    assert excinfo.type is IllegalMoveError
 
     # Confirm the board is unchanged
     assert board.get_move_at_position((1, 1)).is_empty()

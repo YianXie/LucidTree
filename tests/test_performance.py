@@ -5,13 +5,18 @@ from lucidtree.go.board import Board
 from lucidtree.go.player import Player
 from lucidtree.nn.features import encode_board
 
-test_black_player = Player("Black Tester", BLACK_COLOR)
-test_white_player = Player("White Tester", WHITE_COLOR)
+
+def _board() -> Board:
+    return Board(
+        BOARD_SIZE,
+        Player("Black Tester", BLACK_COLOR),
+        Player("White Tester", WHITE_COLOR),
+    )
 
 
 def test_board_encoding_performance() -> None:
     """Test that board encoding is reasonably fast."""
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Place some moves
     board.place_move((0, 0), BLACK_COLOR)
@@ -36,7 +41,7 @@ def test_board_encoding_performance() -> None:
 
 def test_legal_moves_performance() -> None:
     """Test that getting legal moves is reasonably fast."""
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Place some moves to make the board more complex
     board.place_move((0, 0), BLACK_COLOR)
@@ -62,7 +67,7 @@ def test_legal_moves_performance() -> None:
 
 def test_place_move_performance() -> None:
     """Test that placing moves is reasonably fast."""
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Place and undo moves multiple times to measure performance
     start_time = time.time()
@@ -85,7 +90,7 @@ def test_place_move_performance() -> None:
 
 def test_calculate_score_performance() -> None:
     """Test that score calculation is reasonably fast."""
-    board = Board(BOARD_SIZE, test_black_player, test_white_player)
+    board = _board()
 
     # Place some moves to create a more complex board
     board.place_move((0, 0), BLACK_COLOR)

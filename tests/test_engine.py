@@ -4,15 +4,10 @@ from unittest.mock import patch
 import pytest
 
 from lucidtree.constants import BOARD_SIZE
+from lucidtree.engine.analysis import analyze_position
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
-
-_black = Player.black()
-_white = Player.white()
-
-_black.opponent = _white
-_white.opponent = _black
 
 
 def _make_board(size: int = BOARD_SIZE) -> Board:
@@ -61,8 +56,6 @@ def _to_play_black() -> Player:
 
 class TestAnalyzePositionBoardSizeValidation:
     def test_non_19x19_raises_bad_request(self) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board(size=9)
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="19x19"):
@@ -78,7 +71,6 @@ class TestAnalyzePositionBoardSizeValidation:
 
     def test_minimax_with_non_19x19_raises(self) -> None:
         """analyze_position enforces 19x19 for all algos."""
-        from lucidtree.engine.analysis import analyze_position
 
         board = _make_board(size=9)
         black = _to_play_black()
@@ -101,8 +93,6 @@ class TestAnalyzePositionBoardSizeValidation:
 
 class TestAnalyzePositionInvalidAlgo:
     def test_invalid_algo_raises_bad_request(self) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="Invalid algorithm"):
@@ -124,8 +114,6 @@ class TestAnalyzePositionInvalidAlgo:
 
 class TestAnalyzePositionMaxTimeMs:
     def test_negative_max_time_ms_raises(self) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="max_time_ms"):
@@ -147,8 +135,6 @@ class TestAnalyzePositionMaxTimeMs:
 
 class TestAnalyzePositionIncludeTopMoves:
     def test_zero_include_top_moves_raises(self) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="include_top_moves"):
@@ -163,8 +149,6 @@ class TestAnalyzePositionIncludeTopMoves:
             )
 
     def test_non_int_include_top_moves_raises(self) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="include_top_moves"):
@@ -190,8 +174,6 @@ class TestAnalyzePositionMinimax:
         return_value=[(3, 3)],
     )
     def test_minimax_returns_expected_shape(self, _mock: Any) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         result = analyze_position(
@@ -213,8 +195,6 @@ class TestAnalyzePositionMinimax:
         return_value=[(3, 3), (4, 4)],
     )
     def test_minimax_include_top_moves(self, _mock: Any) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         result = analyze_position(
@@ -233,8 +213,6 @@ class TestAnalyzePositionMinimax:
         return_value=[(-1, -1)],  # PASS
     )
     def test_minimax_pass_move_in_result(self, _mock: Any) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         result = analyze_position(
@@ -253,8 +231,6 @@ class TestAnalyzePositionMinimax:
         return_value=[(3, 3)],
     )
     def test_elapsed_ms_in_stats(self, _mock: Any) -> None:
-        from lucidtree.engine.analysis import analyze_position
-
         board = _make_board()
         black = _to_play_black()
         result = analyze_position(

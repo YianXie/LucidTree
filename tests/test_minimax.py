@@ -11,15 +11,13 @@ from lucidtree.minimax.search import evaluate, game_is_over_by_passes, next_best
 
 # fmt: on
 
-_black = Player("Black", BLACK_COLOR)
-_white = Player("White", WHITE_COLOR)
 
 # Use a small board to keep tests fast
 SMALL = 5
 
 
 def _board(size: int = SMALL) -> Board:
-    return Board(size, _black, _white)
+    return Board(size, Player("Black", BLACK_COLOR), Player("White", WHITE_COLOR))
 
 
 class TestGameIsOverByPasses:

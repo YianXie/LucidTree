@@ -5,14 +5,11 @@ from lucidtree.go.board import Board
 from lucidtree.go.player import Player
 from lucidtree.nn.features import encode_board
 
-_black = Player("Black", BLACK_COLOR)
-_white = Player("White", WHITE_COLOR)
-
 # fmt: on
 
 
 def _board() -> Board:
-    return Board(BOARD_SIZE, _black, _white)
+    return Board(BOARD_SIZE, Player("Black", BLACK_COLOR), Player("White", WHITE_COLOR))
 
 
 class TestEncodeBoardShape:
