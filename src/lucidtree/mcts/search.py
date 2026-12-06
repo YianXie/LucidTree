@@ -13,7 +13,7 @@ from lucidtree.go.coordinates import index_to_row_col
 from lucidtree.go.player import Player
 from lucidtree.mcts.node import EvalCache, Node
 from lucidtree.nn.agent import load_model
-from lucidtree.nn.model import PolicyValueNetwork
+from lucidtree.nn.model import PolicyValueModel
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +24,15 @@ class MCTS:
     """
 
     def __init__(
-        self, model: PolicyValueNetwork | Path | str | None = None, **kwargs: Any
+        self, model: PolicyValueModel | Path | str | None = None, **kwargs: Any
     ) -> None:
         """
         Initialize a Monte Carlo Tree Search program
 
         Args:
-            model (PolicyValueNetwork | Path | str | None, optional): the model, or the path to
+            model (PolicyValueModel | Path | str | None, optional): the model, or the path to
                 the model to load. Defaults to None.
-                If a PolicyValueNetwork, it is used as-is (it must already be on `device`).
+                If a PolicyValueModel, it is used as-is (it must already be on `device`).
                 If None, loads the default model from the models directory.
                 If a string, it is assumed to be the name of the model and is loaded from the models directory.
                 If a Path, it is assumed to be the path to the model and is loaded from the given path.
@@ -43,7 +43,7 @@ class MCTS:
         )
         self.model = (
             model
-            if isinstance(model, PolicyValueNetwork)
+            if isinstance(model, PolicyValueModel)
             else load_model(model=model, device=self.device)
         )
         self.model.eval()

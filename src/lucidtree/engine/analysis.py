@@ -23,7 +23,7 @@ from lucidtree.nn.agent import (
     pick_moves_nn,
 )
 from lucidtree.nn.features import value_to_winrate
-from lucidtree.nn.model import PolicyValueNetwork
+from lucidtree.nn.model import PolicyValueModel
 
 # fmt: on
 
@@ -243,7 +243,7 @@ def _analyze_position(
             return min(float(cast(float, max_time_ms)), remaining_ms)
         return remaining_ms
 
-    model: PolicyValueNetwork | None = None
+    model: PolicyValueModel | None = None
     policy_device: torch.device | None = None
     include_visits = False  # only MCTS produces visit counts
     visits: list[int] | None = None

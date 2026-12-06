@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import bisect
+import os
 import random
 import zipfile
 from collections import OrderedDict
@@ -207,3 +208,77 @@ class ShardBlockSampler(Sampler[int]):
             )
             rng.shuffle(indices)
             yield from indices.tolist()
+
+
+class PackedPolicyValueDataset(NPZPolicyValueDataset):
+    """
+    The v2 shards written by :mod:`lucidtree.nn.datasets.build_v2`.
+
+    Each shard holds `X` as bit-packed planes (uint8, one row per position,
+    `planes` 0/1 planes of 19x19 before packing), plus `y_policy` and
+    `y_value`. Positions are stored in one orientation; with `augment=True`
+    every read picks one of the 8 board symmetries at random and transforms
+    the planes and the policy target together.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        percentage: float = 1.0,
+        shard_cache_size: int = 4,
+        seed: int | None = 0,
+        *,
+        augment: bool = False,
+    ) -> None:
+        super().__init__(path, percentage, shard_cache_size, seed)
+        self.augment = augment
+        self.base_seed = 0 if seed is None else seed
+        self._rng: np.random.Generator | None = None
+        with np.load(self.shard_paths[0]) as data:
+            self.planes = int(data["planes"])
+            self.board_size = int(data["board_size"])
+
+    def _get_shard(self, shard_id: int) -> dict[str, np.ndarray]:
+        if shard_id in self._cache:
+            self._cache.move_to_end(shard_id)
+            return self._cache[shard_id]
+        while len(self._cache) >= self.shard_cache_size:
+            self._cache.popitem(last=False)
+        with np.load(self.shard_paths[shard_id]) as data:
+            arrays = {
+                "X": data["X"],
+                "y_policy": data["y_policy"],
+                "y_value": data["y_value"],
+            }
+        self._cache[shard_id] = arrays
+        return arrays
+
+    def _generator(self) -> np.random.Generator:
+        # Created lazily so each DataLoader worker seeds its own stream
+        # instead of inheriting identical copies from the parent process.
+        if self._rng is None:
+            info = torch.utils.data.get_worker_info()
+            worker = info.id if info is not None else 0
+            self._rng = np.random.default_rng((self.base_seed, worker, os.getpid()))
+        return self._rng
+
+    def __getitem__(
+        self, index: int
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
+
+        shard_id, local_idx = self.locate(index)
+        data = self._get_shard(shard_id)
+        size = self.board_size
+        bits = np.unpackbits(data["X"][local_idx], count=self.planes * size * size)
+        x = bits.reshape(self.planes, size, size)
+        y_p = int(data["y_policy"][local_idx])
+        if self.augment:
+            symmetry = int(self._generator().integers(8))
+            x = apply_symmetry(x, symmetry)
+            y_p = int(POLICY_PERMUTATIONS[symmetry][y_p])
+        return (
+            torch.from_numpy(x.astype(np.float32)),
+            torch.tensor(y_p, dtype=torch.int64),
+            torch.tensor(float(data["y_value"][local_idx]), dtype=torch.float32),
+        )

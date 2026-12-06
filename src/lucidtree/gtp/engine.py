@@ -46,7 +46,7 @@ from lucidtree.go.player import Player
 if TYPE_CHECKING:
     import torch
 
-    from lucidtree.nn.model import PolicyValueNetwork
+    from lucidtree.nn.model import PolicyValueModel
 
 ENGINE_NAME = "LucidTree"
 ENGINE_VERSION = "0.1.0"
@@ -177,7 +177,7 @@ class NetworkPicker:
 
     def __init__(
         self,
-        model: PolicyValueNetwork,
+        model: PolicyValueModel,
         device: torch.device,
         *,
         algo: str = "mcts",

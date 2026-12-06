@@ -38,7 +38,7 @@ def validate_checkpoint(path: Path) -> None:
 
     Raises:
         CheckpointError: if the file is too small, is not a torch archive, or
-            does not load into PolicyValueNetwork
+            does not load into the architecture its model_config names (v1 if none)
     """
     size = path.stat().st_size
     if size < MIN_CHECKPOINT_BYTES:
@@ -56,11 +56,13 @@ def validate_checkpoint(path: Path) -> None:
 
     import torch
 
-    from lucidtree.nn.model import PolicyValueNetwork
+    from lucidtree.nn.model import build_model
 
     try:
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-        PolicyValueNetwork().load_state_dict(checkpoint["model_state_dict"])
+        build_model(checkpoint.get("model_config")).load_state_dict(
+            checkpoint["model_state_dict"]
+        )
     except Exception as e:
         raise CheckpointError(f"Checkpoint does not load: {e}") from e
 

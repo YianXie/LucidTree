@@ -1,7 +1,23 @@
+"""
+Supervised training on precomputed shards.
+
+    # v2 (recommended): residual net on the v2 planes, cosine LR schedule
+    uv run python -m lucidtree.nn.train --arch v2 --epochs 20
+
+    # v1, as before (resume from models/latest.pt with --resume)
+    uv run python -m lucidtree.nn.train
+
+Runs on CUDA, Apple-silicon GPUs (MPS) or CPU (`--device auto` picks the
+first available). See `--help` for every option.
+"""
+
+import argparse
 import datetime
 import logging
+import math
 import random
 import time
+from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -13,21 +29,31 @@ from torch.utils.data import DataLoader
 
 from lucidtree.common.logging import setup_logger
 from lucidtree.common.paths import get_project_root
-from lucidtree.constants import BOARD_SIZE, INFINITY
+from lucidtree.constants import INFINITY
 from lucidtree.nn.datasets.precomputed_dataset import (
     NPZPolicyValueDataset,
+    PackedPolicyValueDataset,
     ShardBlockSampler,
 )
 from lucidtree.nn.evaluate import LABEL_SMOOTHING, LAMBDA_VALUE, evaluate
-from lucidtree.nn.model import PolicyValueNetwork
+from lucidtree.nn.model import (
+    PolicyValueModel,
+    PolicyValueNetwork,
+    ResNetPolicyValueNetwork,
+    build_model,
+)
 
 
-def _get_device() -> torch.device:
+def _get_device(name: str = "auto") -> torch.device:
     """
-    Select CUDA if available, else CPU. Used at startup so training uses GPU on EC2 etc.
+    Resolve a device name; "auto" picks CUDA, then Apple's MPS, then CPU.
     """
+    if name != "auto":
+        return torch.device(name)
     if torch.cuda.is_available():
         return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
     return torch.device("cpu")
 
 
@@ -36,7 +62,6 @@ class NonFiniteLossError(FloatingPointError):
 
 
 device = _get_device()
-scaler = torch.amp.GradScaler(device.type, enabled=(device.type == "cuda"))
 
 
 def train_one_epoch(
@@ -50,6 +75,9 @@ def train_one_epoch(
     lambda_value: float = LAMBDA_VALUE,
     label_smoothing: float = LABEL_SMOOTHING,
     gradient_accumulation_steps: int = 1,
+    scaler: torch.amp.GradScaler | None = None,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+    autocast_dtype: torch.dtype | None = None,
 ) -> float:
     """
     Train the model for one epoch
@@ -65,6 +93,12 @@ def train_one_epoch(
         label_smoothing (float, optional): the label smoothing value for cross_entropy loss. Defaults to 0.05.
         gradient_accumulation_steps (int, optional): accumulate gradients over this many batches before stepping.
             Use > 1 to reduce peak GPU memory (smaller effective batch per step). Defaults to 1.
+        scaler (torch.amp.GradScaler | None, optional): loss scaler for fp16. Defaults
+            to one that is enabled only when autocasting to float16 on CUDA.
+        scheduler (LRScheduler | None, optional): stepped once per optimizer step.
+        autocast_dtype (torch.dtype | None, optional): mixed-precision dtype
+            (float16 on CUDA, bfloat16 on MPS), or None for full float32.
+            Defaults to float16 on CUDA, None elsewhere.
 
     Returns:
         float: the average loss over the batches processed
@@ -73,6 +107,14 @@ def train_one_epoch(
         NonFiniteLossError: if the loss or the policy logits become NaN/inf.
             The offending batch is not back-propagated.
     """
+    if autocast_dtype is None and device.type == "cuda":
+        autocast_dtype = torch.float16
+    if scaler is None:
+        scaler = torch.amp.GradScaler(
+            device.type,
+            enabled=device.type == "cuda" and autocast_dtype == torch.float16,
+        )
+
     model.train()
     total = 0.0
     optim.zero_grad(set_to_none=True)
@@ -92,7 +134,9 @@ def train_one_epoch(
         y_value = y_value.to(device, non_blocking=True)
 
         with torch.amp.autocast(
-            device.type, enabled=(device.type == "cuda"), dtype=torch.float16
+            device.type,
+            enabled=autocast_dtype is not None,
+            dtype=autocast_dtype or torch.float16,
         ):
             policy_logits, value = model(x)
             policy_loss = F.cross_entropy(
@@ -115,6 +159,8 @@ def train_one_epoch(
             scaler.step(optim)
             scaler.update()
             optim.zero_grad(set_to_none=True)
+            if scheduler is not None:
+                scheduler.step()
             pending_step = False
 
         total += float(loss.item()) * gradient_accumulation_steps
@@ -133,182 +179,293 @@ def train_one_epoch(
         scaler.step(optim)
         scaler.update()
         optim.zero_grad(set_to_none=True)
+        if scheduler is not None:
+            scheduler.step()
 
     return total / max(1, processed)
 
 
-def save_best_model(state: dict[str, Any] | None) -> None:
+# -- configuration ---------------------------------------------------------
+
+# Per-architecture defaults for options left unset on the command line. v1's
+# reproduce the original script; v2's follow the recommendations in the PR
+# that introduced it (higher peak LR with warmup and cosine decay).
+ARCH_DEFAULTS: dict[str, dict[str, Any]] = {
+    "v1": {
+        "data": "data/processed",
+        "out": "models/latest.pt",
+        "lr": 2.8e-4,
+        "schedule": "constant",
+        "warmup_steps": 0,
+    },
+    "v2": {
+        "data": "data/processed_v2",
+        "out": "models/v2.pt",
+        "lr": 1e-3,
+        "schedule": "cosine",
+        "warmup_steps": 1000,
+    },
+}
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m lucidtree.nn.train", description="Train a LucidTree network."
+    )
+    parser.add_argument("--arch", choices=("v1", "v2"), default="v1")
+    parser.add_argument(
+        "--data",
+        type=Path,
+        default=None,
+        help="shard directory with train/val/test (v1: data/processed, "
+        "v2: data/processed_v2)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="best-checkpoint path (v1: models/latest.pt, v2: models/v2.pt)",
+    )
+    parser.add_argument(
+        "--resume", action="store_true", help="continue from the --out checkpoint"
+    )
+    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--grad-accum", type=int, default=1)
+    parser.add_argument("--lr", type=float, default=None, help="peak learning rate")
+    parser.add_argument("--weight-decay", type=float, default=2e-4)
+    parser.add_argument("--schedule", choices=("constant", "cosine"), default=None)
+    parser.add_argument(
+        "--warmup-steps", type=int, default=None, help="linear LR warmup steps"
+    )
+    parser.add_argument(
+        "--min-lr-ratio",
+        type=float,
+        default=0.02,
+        help="cosine schedule floor, as a fraction of the peak LR",
+    )
+    parser.add_argument("--blocks", type=int, default=6, help="v2 residual blocks")
+    parser.add_argument("--channels", type=int, default=128, help="v2 trunk width")
+    parser.add_argument(
+        "--device", default="auto", help="auto, cuda, mps or cpu (default: auto)"
+    )
+    parser.add_argument(
+        "--amp",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="mixed precision: fp16 on CUDA, bf16 on MPS. auto = on for CUDA only",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="DataLoader worker processes (default: 4 on a GPU, 0 on CPU)",
+    )
+    parser.add_argument(
+        "--data-fraction",
+        type=float,
+        default=1.0,
+        help="fraction of shards to use (for quick trial runs)",
+    )
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--plot",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="save a training-curve figure under figures/ (default: on)",
+    )
+    args = parser.parse_args(argv)
+
+    for key, value in ARCH_DEFAULTS[args.arch].items():
+        if getattr(args, key) is None:
+            setattr(args, key, Path(value) if key in ("data", "out") else value)
+    return args
+
+
+def make_scheduler(
+    optimizer: torch.optim.Optimizer,
+    *,
+    schedule: str,
+    total_steps: int,
+    warmup_steps: int,
+    min_lr_ratio: float,
+) -> torch.optim.lr_scheduler.LambdaLR:
     """
-    Save the best model state
-
-    Args:
-        state (dict[str, Any] | None): the best model state
+    A per-optimizer-step LR multiplier: linear warmup over `warmup_steps`, then
+    either constant or a cosine decay to `min_lr_ratio` at `total_steps`.
     """
-    if state is not None:
-        torch.save(state, root / "models/latest.pt")
+
+    def factor(step: int) -> float:
+        if warmup_steps > 0 and step < warmup_steps:
+            return (step + 1) / warmup_steps
+        if schedule == "constant":
+            return 1.0
+        span = max(1, total_steps - warmup_steps)
+        progress = min(1.0, (step - warmup_steps) / span)
+        return min_lr_ratio + (1.0 - min_lr_ratio) * 0.5 * (
+            1.0 + math.cos(math.pi * progress)
+        )
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
 
-if __name__ == "__main__":
+def build_training_model(args: argparse.Namespace) -> PolicyValueModel:
+    if args.arch == "v1":
+        return PolicyValueNetwork()
+    return ResNetPolicyValueNetwork(blocks=args.blocks, channels=args.channels)
+
+
+def load_datasets(
+    args: argparse.Namespace,
+) -> tuple[NPZPolicyValueDataset, NPZPolicyValueDataset, NPZPolicyValueDataset]:
+    if args.arch == "v1":
+        train, val, test = (
+            NPZPolicyValueDataset(args.data / split / "19x19", args.data_fraction)
+            for split in ("train", "val", "test")
+        )
+        return train, val, test
+    return (
+        PackedPolicyValueDataset(
+            args.data / "train", args.data_fraction, seed=args.seed, augment=True
+        ),
+        PackedPolicyValueDataset(args.data / "val", args.data_fraction),
+        PackedPolicyValueDataset(args.data / "test", args.data_fraction),
+    )
+
+
+def resolve_autocast(amp: str, device: torch.device) -> torch.dtype | None:
+    if amp == "off" or (amp == "auto" and device.type != "cuda"):
+        return None
+    if device.type == "cuda":
+        return torch.float16
+    if device.type == "mps":
+        return torch.bfloat16
+    return torch.bfloat16  # CPU autocast supports bfloat16
+
+
+def save_checkpoint(path: Path, state: dict[str, Any]) -> None:
+    """Write a checkpoint atomically (a crash mid-write keeps the old file)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    torch.save(state, tmp)
+    tmp.replace(path)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     root = get_project_root()
     logger = setup_logger(name="training", log_file="training.log", level=logging.INFO)
+    data_dir = args.data if args.data.is_absolute() else root / args.data
+    out_path = args.out if args.out.is_absolute() else root / args.out
+    args.data = data_dir
 
     start_time = time.perf_counter()
-
-    # Reproducible runs (up to cuDNN's nondeterministic kernels).
-    SEED = 0
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
-
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
     torch.backends.cudnn.benchmark = True
     torch.set_float32_matmul_precision("high")
 
-    NUM_EPOCH = 10
-    batch_size = 256
-    gradient_accumulation_steps = 1
+    train_device = _get_device(args.device)
+    autocast_dtype = resolve_autocast(args.amp, train_device)
+    on_gpu = train_device.type in ("cuda", "mps")
+    workers = args.workers if args.workers is not None else (4 if on_gpu else 0)
 
-    logger.info("Starting training")
-    logger.info("Using device: %s", device)
-    if device.type == "cuda":
-        logger.info(
-            "CUDA enabled: %s (device %s)",
-            torch.cuda.get_device_name(0),
-            device,
+    model = build_training_model(args).to(train_device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=args.lr, weight_decay=args.weight_decay
+    )
+    logger.info("Arguments: %s", vars(args))
+    logger.info(
+        "Device %s | autocast %s | %d parameters | model %s",
+        train_device,
+        autocast_dtype,
+        sum(p.numel() for p in model.parameters()),
+        model.config(),
+    )
+
+    train_dataset, val_dataset, test_dataset = load_datasets(args)
+    logger.info(
+        "Positions: train %d | val %d | test %d",
+        len(train_dataset),
+        len(val_dataset),
+        len(test_dataset),
+    )
+
+    def loader(dataset: NPZPolicyValueDataset, sampler: Any = None) -> DataLoader[Any]:
+        return DataLoader[Any](
+            dataset,
+            batch_size=args.batch_size,
+            sampler=sampler,
+            shuffle=False,
+            num_workers=workers,
+            prefetch_factor=4 if workers > 0 else None,
+            pin_memory=train_device.type == "cuda",
+            persistent_workers=workers > 0,
         )
-    else:
-        logger.info("CUDA not available; training on CPU")
-    logger.info("Total epoch = %d", NUM_EPOCH)
-    logger.info("Board size = %d", BOARD_SIZE)
-    logger.info("Batch size = %d", batch_size)
-    logger.info("Gradient accumulation steps = %d", gradient_accumulation_steps)
 
-    use_cuda = device.type == "cuda"
-    pin_memory = use_cuda
-    persistent_workers = use_cuda
-    model = PolicyValueNetwork()
-    model = model.to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=2.8e-4, weight_decay=2e-4)
+    # Shuffle within blocks of shards rather than globally: a global shuffle
+    # would decompress a whole shard for nearly every sample.
+    train_sampler = ShardBlockSampler(train_dataset, seed=args.seed)
+    train_loader = loader(train_dataset, train_sampler)
+    val_loader = loader(val_dataset)
+    test_loader = loader(test_dataset)
 
-    # Run the training and save the losses
-    train_losses: list[float] = []
-    val_losses: list[float] = []
-    val_acc1s: list[float] = []
-    val_acc5s: list[float] = []
+    steps_per_epoch = math.ceil(len(train_loader) / args.grad_accum)
+    scheduler = make_scheduler(
+        optimizer,
+        schedule=args.schedule,
+        total_steps=steps_per_epoch * args.epochs,
+        warmup_steps=args.warmup_steps,
+        min_lr_ratio=args.min_lr_ratio,
+    )
+    scaler = torch.amp.GradScaler(
+        train_device.type,
+        enabled=train_device.type == "cuda" and autocast_dtype == torch.float16,
+    )
 
+    history: dict[str, list[float]] = {
+        "train_losses": [],
+        "val_losses": [],
+        "val_acc1s": [],
+        "val_acc5s": [],
+    }
     best_val_loss = INFINITY
-    best_state = None
     epoch = 0
-
-    try:
-        checkpoint = torch.load(
-            root / "models/latest.pt", map_location=device, weights_only=True
-        )
+    if args.resume:
+        checkpoint = torch.load(out_path, map_location=train_device, weights_only=True)
+        saved_config = checkpoint.get("model_config") or {"arch": "v1"}
+        if saved_config != model.config():
+            raise SystemExit(
+                f"{out_path} holds {saved_config}, not {model.config()}; "
+                "pass matching --arch/--blocks/--channels or a different --out"
+            )
         model.load_state_dict(checkpoint["model_state_dict"])
         optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        if "scheduler_state_dict" in checkpoint:
+            scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
         best_val_loss = checkpoint["best_val_loss"]
         epoch = checkpoint["epoch"] + 1
-        batch_size = checkpoint["batch_size"]
-        train_losses = checkpoint["train_losses"]
-        val_losses = checkpoint["val_losses"]
-        val_acc1s = checkpoint["val_acc1s"]
-        val_acc5s = checkpoint["val_acc5s"]
-    except FileNotFoundError:
-        logger.warning(
-            "Checkpoint file does not exist. Starting with no checkpoint file."
-        )
-    except PermissionError:
-        logger.error("Permission denied when accessing the checkpoint file.")
+        for key in history:
+            history[key] = list(checkpoint.get(key, []))
+        train_sampler.epoch = epoch
+        logger.info("Resumed from %s at epoch %d", out_path, epoch)
 
-    # Retrieve the datasets
-    processed_dir = root / "data/processed"
-    train_dataset = NPZPolicyValueDataset(processed_dir / "train/19x19")
-    val_dataset = NPZPolicyValueDataset(processed_dir / "val/19x19")
-    test_dataset = NPZPolicyValueDataset(processed_dir / "test/19x19")
-    logger.info("train_dataset length: %d", len(train_dataset))
-    logger.info("val_dataset length: %d", len(val_dataset))
-    logger.info("test_dataset length: %d", len(test_dataset))
-
-    train_loader = DataLoader[Any](
-        train_dataset,
-        batch_size=batch_size,
-        # Shuffle within blocks of shards rather than globally: a global
-        # shuffle would decompress a whole shard for nearly every sample.
-        sampler=ShardBlockSampler(train_dataset, seed=epoch),
-        num_workers=4 if use_cuda else 0,
-        prefetch_factor=4 if use_cuda else None,
-        pin_memory=pin_memory,
-        persistent_workers=persistent_workers,
-    )
-    logger.info("Finished loading train_loader.")
-
-    val_loader = DataLoader[Any](
-        val_dataset,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=4 if use_cuda else 0,
-        prefetch_factor=4 if use_cuda else None,
-        pin_memory=pin_memory,
-        persistent_workers=persistent_workers,
-    )
-    logger.info("Finished loading val_loader.")
-
-    test_loader = DataLoader[Any](
-        test_dataset,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=4 if use_cuda else 0,
-        prefetch_factor=4 if use_cuda else None,
-        pin_memory=pin_memory,
-        persistent_workers=persistent_workers,
-    )
-    logger.info("Finished loading test_loader.")
-
-    # Training loop
-    logger.info("Start training loop.")
-    for _ in range(NUM_EPOCH):
+    first_epoch = epoch
+    while epoch < first_epoch + args.epochs:
         try:
             train_loss = train_one_epoch(
                 model,
                 train_loader,
                 optimizer,
-                device=device,
+                device=train_device,
                 epoch=epoch,
                 logger=logger,
-                gradient_accumulation_steps=gradient_accumulation_steps,
+                gradient_accumulation_steps=args.grad_accum,
+                scaler=scaler,
+                scheduler=scheduler,
+                autocast_dtype=autocast_dtype,
             )
-            train_losses.append(train_loss)
-
-            val_loss, val_acc1, val_acc5 = evaluate(model, val_loader, device=device)
-            val_losses.append(val_loss)
-            val_acc1s.append(val_acc1)
-            val_acc5s.append(val_acc5)
-
-            if val_loss < best_val_loss:
-                logger.info("Found a better state at epoch %d", epoch)
-                best_val_loss = val_loss
-                best_state = {
-                    "model_state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "batch_size": batch_size,
-                    "epoch": epoch,
-                    "best_val_loss": best_val_loss,
-                    "train_losses": train_losses,
-                    "val_losses": val_losses,
-                    "val_acc1s": val_acc1s,
-                    "val_acc5s": val_acc5s,
-                }
-                save_best_model(best_state)
-                best_state = None
-
-            logger.info(
-                "Epoch %d finished | train_loss = %.4f | val_loss = %.4f | val_acc1 = %.4f | val_acc5 = %.4f",
-                epoch,
-                train_loss,
-                val_loss,
-                val_acc1,
-                val_acc5,
-            )
-            epoch += 1
         except KeyboardInterrupt:
             logger.info("Training stopped by user at epoch %d", epoch)
             break
@@ -318,18 +475,46 @@ if __name__ == "__main__":
             logger.error("Training stopped at epoch %d: non-finite loss", epoch)
             break
 
-    if best_state is not None:
-        save_best_model(best_state)
-
-    try:
-        checkpoint = torch.load(
-            root / "models/latest.pt", map_location=device, weights_only=True
+        val_loss, val_acc1, val_acc5 = evaluate(model, val_loader, device=train_device)
+        history["train_losses"].append(train_loss)
+        history["val_losses"].append(val_loss)
+        history["val_acc1s"].append(val_acc1)
+        history["val_acc5s"].append(val_acc5)
+        logger.info(
+            "Epoch %d | train_loss %.4f | val_loss %.4f | val_acc1 %.4f | "
+            "val_acc5 %.4f | lr %.2e",
+            epoch,
+            train_loss,
+            val_loss,
+            val_acc1,
+            val_acc5,
+            optimizer.param_groups[0]["lr"],
         )
-        model.load_state_dict(checkpoint["model_state_dict"])
-    except FileNotFoundError:
-        logger.warning("No checkpoint found; running test with last epoch model.")
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            save_checkpoint(
+                out_path,
+                {
+                    "model_state_dict": model.state_dict(),
+                    "model_config": model.config(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "batch_size": args.batch_size,
+                    "epoch": epoch,
+                    "best_val_loss": best_val_loss,
+                    **history,
+                },
+            )
+            logger.info("Saved new best checkpoint to %s", out_path)
+        epoch += 1
 
-    test_loss, test_acc1, test_acc5 = evaluate(model, test_loader, device=device)
+    if out_path.exists():
+        checkpoint = torch.load(out_path, map_location=train_device, weights_only=True)
+        model = build_model(checkpoint.get("model_config")).to(train_device)
+        model.load_state_dict(checkpoint["model_state_dict"])
+    else:
+        logger.warning("No checkpoint saved; testing the last epoch's model.")
+    test_loss, test_acc1, test_acc5 = evaluate(model, test_loader, device=train_device)
     logger.info(
         "TEST | loss = %.4f | acc1 = %.4f | acc5 = %.4f",
         test_loss,
@@ -337,45 +522,28 @@ if __name__ == "__main__":
         test_acc5,
     )
 
-    # Log performance
-    end_time = time.perf_counter()
-    duration = end_time - start_time
+    duration = time.perf_counter() - start_time
     logger.info(
         "Total training time: %d seconds, or %s",
         duration,
         str(datetime.timedelta(seconds=duration)),
     )
 
-    if epoch > 0:
-        # Plot the training overview
-        plt.plot(
-            range(0, epoch),
-            train_losses,
-            label="Train Losses",
-        )
-        plt.plot(
-            range(0, epoch),
-            val_losses,
-            label="Validation Losses",
-        )
-        plt.plot(
-            range(0, epoch),
-            val_acc1s,
-            label="Validation Accuracy (top 1)",
-        )
-        plt.plot(
-            range(0, epoch),
-            val_acc5s,
-            label="Validation Accuracy (top 5)",
-        )
-
+    epochs_done = len(history["train_losses"])
+    if args.plot and epochs_done > 0:
+        xs = range(epochs_done)
+        plt.plot(xs, history["train_losses"], label="Train Losses")
+        plt.plot(xs, history["val_losses"], label="Validation Losses")
+        plt.plot(xs, history["val_acc1s"], label="Validation Accuracy (top 1)")
+        plt.plot(xs, history["val_acc5s"], label="Validation Accuracy (top 5)")
         plt.xlabel("Epoch")
         plt.ylabel("Losses/Accuracy")
-
-        plt.title("Training Overview")
+        plt.title(f"Training Overview ({args.arch})")
         plt.legend()
-
-        t = datetime.datetime.now()
-        plt.savefig(root / f"figures/{t}.png", dpi=300)
-
+        (root / "figures").mkdir(exist_ok=True)
+        plt.savefig(root / f"figures/{datetime.datetime.now()}.png", dpi=300)
     logger.info("Training end")
+
+
+if __name__ == "__main__":
+    main()
