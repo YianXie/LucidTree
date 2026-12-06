@@ -41,7 +41,7 @@ C_PUCT = 1.25
 DIRICHLET_ALPHA = 0.0
 DIRICHLET_EPSILON = 0.0
 MAX_TIME_MS = None
-MODEL = "latest"
+MODEL = "v1"
 # ----------------------------------------------------------------------------
 
 PASS = "pass"

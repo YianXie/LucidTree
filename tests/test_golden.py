@@ -12,7 +12,7 @@ and ``root.P`` are compared with ``rtol=0, atol=1e-9``, which for these
 magnitudes is bit-identity in all but name.
 
 This test is slow by construction (20 positions x 2048 simulations). It is
-skipped when ``models/latest.pt`` is absent, e.g. in CI, since the checkpoint
+skipped when ``models/v1.pt`` is absent, e.g. in CI, since the checkpoint
 is gitignored.
 
 The golden master is platform-specific. Convolution output differs in the low

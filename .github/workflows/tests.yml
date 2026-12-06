@@ -32,7 +32,7 @@ jobs:
             # No checkpoint download on purpose: test_golden.py pins float32 search
             # output that only reproduces on the platform it was generated on
             # (Linux x86 BLAS rounds differently from macOS arm64), and it costs
-            # ~15 min here. Without models/latest.pt it and the other
+            # ~15 min here. Without models/v1.pt it and the other
             # checkpoint-gated tests skip. Run the golden locally instead.
             - name: Test with pytest
               run: |

@@ -266,11 +266,13 @@ if __name__ == "__main__":
     test_dataset = SgfPolicyValueDataset(test_games)
 
     train_saved = _save_dataset_as_shards(
-        train_dataset, root / "data/processed/train/19x19"
+        train_dataset, root / "data/processed_v1/train/19x19"
     )
-    val_saved = _save_dataset_as_shards(val_dataset, root / "data/processed/val/19x19")
+    val_saved = _save_dataset_as_shards(
+        val_dataset, root / "data/processed_v1/val/19x19"
+    )
     test_saved = _save_dataset_as_shards(
-        test_dataset, root / "data/processed/test/19x19"
+        test_dataset, root / "data/processed_v1/test/19x19"
     )
 
     total_train = (len(train_dataset) + SHARD_SIZE - 1) // SHARD_SIZE

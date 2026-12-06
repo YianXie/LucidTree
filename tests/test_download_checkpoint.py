@@ -40,7 +40,7 @@ def _serve(body: bytes, content_type: str = "application/octet-stream") -> Any:
 
 def test_valid_checkpoint_installed(tmp_path: Path) -> None:
     body = _checkpoint_bytes(tmp_path)
-    dest = tmp_path / "models" / "latest.pt"
+    dest = tmp_path / "models" / "v1.pt"
     with _serve(body):
         dl.download_checkpoint("https://example.invalid/x", dest)
     assert dest.read_bytes() == body
@@ -60,7 +60,7 @@ def test_valid_checkpoint_installed(tmp_path: Path) -> None:
 def test_bad_download_rejected_and_old_file_kept(
     tmp_path: Path, body: bytes, content_type: str
 ) -> None:
-    dest = tmp_path / "models" / "latest.pt"
+    dest = tmp_path / "models" / "v1.pt"
     dest.parent.mkdir()
     dest.write_bytes(b"previous checkpoint")
     with _serve(body, content_type), pytest.raises(dl.CheckpointError):

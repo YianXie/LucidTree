@@ -250,7 +250,7 @@ def _analyze_position(
 
     match algo:
         case "mcts":
-            model_name = params.get("model", "latest")
+            model_name = params.get("model", "v1")
             num_simulations = params.get("num_simulations", 1000)
             c_puct = params.get("c_puct", 1.5)
             dirichlet_alpha = params.get("dirichlet_alpha", 0.0)
@@ -322,7 +322,7 @@ def _analyze_position(
                 stats["prediction_graphs_truncated"] = truncated
 
         case "nn":
-            model_name = params.get("model", "latest")
+            model_name = params.get("model", "v1")
             policy_softmax_temperature = params.get("temperature", 0.0)
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -426,7 +426,7 @@ def _analyze_position(
     if include_policy or include_winrate:
         infer_device: torch.device
         if model is None:
-            model_name = params.get("model", "latest")
+            model_name = params.get("model", "v1")
             infer_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             model = load_model(model=model_name, device=infer_device)
         else:

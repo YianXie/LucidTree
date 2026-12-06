@@ -4,7 +4,7 @@ Supervised training on precomputed shards.
     # v2 (recommended): residual net on the v2 planes, cosine LR schedule
     uv run python -m lucidtree.nn.train --arch v2 --epochs 20
 
-    # v1, as before (resume from models/latest.pt with --resume)
+    # v1, as before (resume from models/v1.pt with --resume)
     uv run python -m lucidtree.nn.train
 
 Runs on CUDA, Apple-silicon GPUs (MPS) or CPU (`--device auto` picks the
@@ -192,8 +192,8 @@ def train_one_epoch(
 # that introduced it (higher peak LR with warmup and cosine decay).
 ARCH_DEFAULTS: dict[str, dict[str, Any]] = {
     "v1": {
-        "data": "data/processed",
-        "out": "models/latest.pt",
+        "data": "data/processed_v1",
+        "out": "models/v1.pt",
         "lr": 2.8e-4,
         "schedule": "constant",
         "warmup_steps": 0,
@@ -217,14 +217,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--data",
         type=Path,
         default=None,
-        help="shard directory with train/val/test (v1: data/processed, "
+        help="shard directory with train/val/test (v1: data/processed_v1, "
         "v2: data/processed_v2)",
     )
     parser.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="best-checkpoint path (v1: models/latest.pt, v2: models/v2.pt)",
+        help="best-checkpoint path (v1: models/v1.pt, v2: models/v2.pt)",
     )
     parser.add_argument(
         "--resume", action="store_true", help="continue from the --out checkpoint"

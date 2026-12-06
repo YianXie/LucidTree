@@ -4,10 +4,10 @@ Play two GTP engines against each other and report the Elo difference.
     # new checkpoint vs the current one, 100 games, 4 at a time, pro openings
     uv run python -m scripts.match \\
         --engine-a "python -m lucidtree.gtp --model models/v2.pt --sims 200 --threads 1" \\
-        --engine-b "python -m lucidtree.gtp --model models/latest.pt --sims 200 --threads 1" \\
-        --name-a v2 --name-b latest \\
+        --engine-b "python -m lucidtree.gtp --model models/v1.pt --sims 200 --threads 1" \\
+        --name-a v2 --name-b v1 \\
         --games 100 --parallel 4 --openings data/raw/sgf --opening-moves 8 \\
-        --referee "gnugo --mode gtp --chinese-rules" --out matches/v2-vs-latest
+        --referee "gnugo --mode gtp --chinese-rules" --out matches/v2-vs-v1
 
     # against GnuGo as a fixed yardstick
     uv run python -m scripts.match \\
