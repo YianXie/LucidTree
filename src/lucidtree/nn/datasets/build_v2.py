@@ -7,7 +7,8 @@ Build the v2 training shards from raw SGF games.
 What it does differently from the v1 pipeline (`sgf_dataset.py`):
 
 - **Filters games** that would teach the wrong thing: not 19x19, handicap or
-  other setup stones, komi missing or outside ``--min-komi``..``--max-komi``
+  other setup stones, komi missing or outside ``--min-komi``..``--max-komi`` after
+  :func:`normalize_komi` (Chinese stone komi, scaled values)
   (old no-komi games bias the value head), no recorded winner, shorter than
   ``--min-moves``, or unparseable/illegal records. Counts per reason are logged.
 - **Encodes v2 planes** (:mod:`lucidtree.nn.features_v2`) and stores them
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import multiprocessing as mp
 import random
 import time
@@ -55,8 +57,21 @@ logger = logging.getLogger("dataset")
 
 SPLITS = ("train", "val", "test")
 
-# Chinese records sometimes give komi in stones (3.75 stones = 7.5 points).
-CHINESE_STONE_KOMI = {2.75: 5.5, 3.25: 6.5, 3.75: 7.5}
+
+def normalize_komi(komi: float) -> float:
+    """
+    Convert the komi notations seen in pro records to points.
+
+    - Scaled integers: ``KM[375]`` / ``KM[650]`` mean 3.75 / 6.5.
+    - Chinese stone komi (2.5-4 stones, often rounded to one decimal):
+      ``KM[3.75]`` or ``KM[3.8]`` = 7.5 points, 3.25/3.3 = 6.5, 2.75/2.8 = 5.5.
+      A stone is worth two points; the result is snapped to the x.5 below.
+    """
+    if komi >= 50:
+        komi /= 100
+    if 2.5 <= komi <= 4.0:
+        komi = math.floor(komi * 2) + 0.5
+    return komi
 
 
 @dataclass
@@ -116,8 +131,7 @@ def encode_game(
     except ValueError:
         result.skipped = "komi missing"
         return result
-    if komi in CHINESE_STONE_KOMI:
-        komi = CHINESE_STONE_KOMI[komi]
+    komi = normalize_komi(komi)
     if not f.min_komi <= komi <= f.max_komi:
         result.skipped = "komi out of range"
         return result

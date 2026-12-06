@@ -134,7 +134,8 @@ v1 checkpoints such as the deployed `latest.pt` load unchanged. Code that accept
 typed `PolicyValueModel`.
 
 v2 data (`datasets/build_v2.py`) drops games that are not 19×19, have handicap/setup stones, a
-komi outside 5.5–7.5 (Chinese stone komi 3.75 = 7.5), no winner or fewer than 30 moves; splits by
+komi outside 5.5–7.5 after `normalize_komi` (Chinese stone komi 3.75/3.8 = 7.5, 2.75/2.8 = 5.5;
+scaled `KM[375]` = 3.75 stones), no winner or fewer than 30 moves; splits by
 game; and stores one orientation per position bit-packed. `PackedPolicyValueDataset(augment=True)`
 applies a random one of the 8 symmetries per read (`apply_symmetry` + `POLICY_PERMUTATIONS`).
 

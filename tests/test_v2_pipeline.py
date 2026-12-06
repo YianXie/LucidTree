@@ -16,7 +16,12 @@ from lucidtree.go.coordinates import index_to_row_col, row_col_to_index
 from lucidtree.gtp.engine import RandomPicker, new_board
 from lucidtree.mcts.search import MCTS
 from lucidtree.nn.agent import load_model
-from lucidtree.nn.datasets.build_v2 import GameFilter, build, encode_game
+from lucidtree.nn.datasets.build_v2 import (
+    GameFilter,
+    build,
+    encode_game,
+    normalize_komi,
+)
 from lucidtree.nn.datasets.precomputed_dataset import PackedPolicyValueDataset
 from lucidtree.nn.features import encode_board
 from lucidtree.nn.features_v2 import (
@@ -222,9 +227,22 @@ def test_encode_game_filters() -> None:
     assert encode_game(sgf_bytes(KM=None), "train").skipped == "komi missing"
     assert encode_game(sgf_bytes(KM=0.5), "train").skipped == "komi out of range"
     assert encode_game(sgf_bytes(KM=3.75), "train").skipped is None  # stones
+    assert encode_game(sgf_bytes(KM=3.8), "train").skipped is None  # rounded stones
+    assert encode_game(sgf_bytes(KM=375), "train").skipped is None  # scaled
+    assert encode_game(sgf_bytes(KM=8.0), "train").skipped == "komi out of range"
     assert encode_game(sgf_bytes(RE="0"), "train").skipped == "no winner"
     assert encode_game(sgf_bytes(moves=10), "train").skipped == "too short"
     assert encode_game(b"garbage", "train").skipped == "unparseable"
+
+
+@pytest.mark.parametrize(
+    ("raw", "points"),
+    [(6.5, 6.5), (7.5, 7.5), (5.5, 5.5), (3.75, 7.5), (3.8, 7.5), (3.25, 6.5),
+     (3.3, 6.5), (2.75, 5.5), (2.8, 5.5), (375, 7.5), (650, 6.5), (0.5, 0.5),
+     (8.0, 8.0)],
+)  # fmt: skip
+def test_normalize_komi(raw: float, points: float) -> None:
+    assert normalize_komi(raw) == points
 
 
 def test_encode_game_targets() -> None:
