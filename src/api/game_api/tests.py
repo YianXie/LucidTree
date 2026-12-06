@@ -4,11 +4,16 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
+from django.test import override_settings
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from api.common.utils import parse_move, parse_player
-from api.game_api.serializers import AnalyzeRequestSerializer
+from api.game_api.serializers import (
+    AnalyzeRequestSerializer,
+    WinrateRequestSerializer,
+)
 from api.game_api.services import analyze
 from lucidtree.constants import BLACK_COLOR, PASS_MOVE_POSITION, WHITE_COLOR
 from lucidtree.go.exceptions import BadRequestError
@@ -19,6 +24,12 @@ from lucidtree.go.exceptions import BadRequestError
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _clear_throttle_cache() -> None:
+    # Throttle history lives in the default cache; start every test fresh.
+    cache.clear()
 
 
 def _valid_params() -> dict[str, Any]:
@@ -223,3 +234,120 @@ class TestAnalyzeView:
         assert "internal secret" not in str(response.data)
         assert response.data is not None
         assert "detail" in response.data
+
+
+# ---------------------------------------------------------------------------
+# Request limits and rate limiting
+# ---------------------------------------------------------------------------
+
+
+class TestRequestLimits:
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"num_simulations": 5001},
+            {"num_simulations": 0},
+            {"num_simulations": "1000"},
+            {"num_simulations": True},
+            {"depth": 4},
+            {"depth": 1.5},
+            {"max_time_ms": -1},
+            {"max_time_ms": "fast"},
+        ],
+    )
+    def test_out_of_range_params_rejected(self, params: dict[str, Any]) -> None:
+        s = AnalyzeRequestSerializer(data=_valid_payload(params=params))
+        assert not s.is_valid()
+        assert "params" in s.errors
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            {"include_top_moves": 21},
+            {"include_top_moves": "5"},
+            {"prediction_graph_lengths": 11},
+            {"prediction_graph_lengths": "3"},
+        ],
+    )
+    def test_out_of_range_output_rejected(self, output: dict[str, Any]) -> None:
+        s = AnalyzeRequestSerializer(data=_valid_payload(output=output))
+        assert not s.is_valid()
+        assert "output" in s.errors
+
+    def test_limits_at_maximum_accepted(self) -> None:
+        payload = _valid_payload(
+            params={"num_simulations": 5000, "depth": 3, "max_time_ms": 0},
+            output={"include_top_moves": 20, "prediction_graph_lengths": 10},
+        )
+        s = AnalyzeRequestSerializer(data=payload)
+        assert s.is_valid(), s.errors
+
+    @override_settings(
+        LUCIDTREE_LIMITS={
+            "MAX_NUM_SIMULATIONS": 10,
+            "MAX_MINIMAX_DEPTH": 1,
+            "MAX_TOP_MOVES": 2,
+            "MAX_MOVES": 1,
+            "REQUEST_TIME_BUDGET_MS": 1000,
+        }
+    )
+    def test_limits_come_from_settings(self) -> None:
+        assert not AnalyzeRequestSerializer(
+            data=_valid_payload(params={"num_simulations": 11})
+        ).is_valid()
+        assert not AnalyzeRequestSerializer(
+            data=_valid_payload(moves=[["B", "D4"], ["W", "Q16"]])
+        ).is_valid()
+        assert not WinrateRequestSerializer(
+            data={"moves": [["B", "D4"], ["W", "Q16"]]}
+        ).is_valid()
+
+    @override_settings(
+        LUCIDTREE_LIMITS={
+            "MAX_NUM_SIMULATIONS": 5000,
+            "MAX_MINIMAX_DEPTH": 3,
+            "MAX_TOP_MOVES": 20,
+            "MAX_MOVES": 1000,
+            "REQUEST_TIME_BUDGET_MS": 1234,
+        }
+    )
+    @patch("api.game_api.services.analyze_position", return_value={})
+    def test_service_passes_time_budget(self, mock_analyze: Any) -> None:
+        analyze(_valid_payload())
+        assert mock_analyze.call_args.kwargs["time_budget_ms"] == 1234
+
+    @patch("lucidtree.engine.analysis.load_model")
+    @patch(
+        "lucidtree.engine.analysis.pick_moves_mcts",
+        return_value=([(3, 3)], []),
+    )
+    def test_service_aligns_turn_with_to_play(self, mock_pick: Any, _load: Any) -> None:
+        # One black move, then black to play again.
+        analyze(_valid_payload(moves=[["B", "D4"]], to_play="B"))
+        board, to_play = mock_pick.call_args.args[:2]
+        assert board.get_current_player().get_color() == BLACK_COLOR
+        assert to_play.get_color() == BLACK_COLOR
+
+
+class TestRateLimiting:
+    @patch(
+        "api.game_api.services.analyze",
+        return_value={"top_moves": [], "algorithm": "mcts", "stats": {}},
+    )
+    def test_analyze_throttled(self, _mock: Any, api_client: APIClient) -> None:
+        from rest_framework.settings import api_settings
+        from rest_framework.throttling import ScopedRateThrottle
+
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "analyze": "2/min"}
+        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
+            codes = [
+                api_client.post(
+                    "/api/analyze/", _valid_payload(), format="json"
+                ).status_code
+                for _ in range(3)
+            ]
+        assert codes == [200, 200, 429]
+
+    def test_health_not_throttled(self, api_client: APIClient) -> None:
+        for _ in range(40):
+            assert api_client.get("/api/health/").status_code == 200

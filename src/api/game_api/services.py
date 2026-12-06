@@ -3,6 +3,7 @@
 from typing import Any
 
 import torch
+from django.conf import settings
 
 from api.common.utils import build_board_from_request, parse_move, parse_player
 from lucidtree.constants import BLACK_COLOR
@@ -53,6 +54,7 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
         to_play=to_play,
         params=params,
         output=output,
+        time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
     )
 
 

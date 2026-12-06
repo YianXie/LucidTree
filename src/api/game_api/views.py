@@ -5,6 +5,7 @@ from typing import Any
 
 from rest_framework import status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView, Request
 
 from api.game_api import services
@@ -38,6 +39,8 @@ class HealthView(APIView):
 class AnalyzeView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "analyze"
 
     def post(self, request: Request) -> Response:
         request_serializer = AnalyzeRequestSerializer(data=request.data)
@@ -63,6 +66,8 @@ class AnalyzeView(APIView):
 class WinrateView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "winrate"
 
     def post(self, request: Request) -> Response:
         request_serializer = WinrateRequestSerializer(data=request.data)
