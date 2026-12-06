@@ -1,5 +1,5 @@
 """
-Download the pretrained checkpoint into models/latest.pt.
+Download the pretrained checkpoint into models/v1.pt.
 
 The file is fetched to a temporary path, checked, and only then moved into
 place, so a failed or bogus download (for example an HTML error or
@@ -17,7 +17,7 @@ from pathlib import Path
 CHECKPOINT_URL = (
     "https://drive.google.com/uc?export=download&id=1aEjZLND1T1rgDNQqe_FFmpd_mLAuATYe"
 )
-CHECKPOINT_PATH = Path("./models/latest.pt")
+CHECKPOINT_PATH = Path("./models/v1.pt")
 
 # The current checkpoint is ~6.9 MB. Anything far smaller is an error page.
 MIN_CHECKPOINT_BYTES = 1_000_000

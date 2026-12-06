@@ -322,7 +322,7 @@ def test_scheduler_warmup_then_cosine() -> None:
 def test_parse_args_arch_defaults() -> None:
     v1 = parse_args([])
     assert (v1.arch, v1.lr, v1.schedule) == ("v1", 2.8e-4, "constant")
-    assert v1.out == Path("models/latest.pt")
+    assert v1.out == Path("models/v1.pt")
     v2 = parse_args(["--arch", "v2", "--lr", "5e-4"])
     assert (v2.lr, v2.schedule, v2.warmup_steps) == (5e-4, "cosine", 1000)
     assert v2.data == Path("data/processed_v2") and v2.out == Path("models/v2.pt")

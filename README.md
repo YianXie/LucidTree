@@ -230,7 +230,7 @@ Notes on the request:
   ],
   "algorithm": "mcts",
   "stats": {
-    "model": "latest",
+    "model": "v1",
     "num_simulations": 500,
     "c_puct": 1.25,
     "dirichlet_alpha": 0.0,
@@ -466,7 +466,7 @@ uv run python -m lucidtree.nn.train --arch v2 --epochs 1 --data-fraction 0.05 --
 # 3. Compare against the current model (see "Measuring Strength")
 uv run python -m scripts.match \
     --engine-a "python -m lucidtree.gtp --model models/v2.pt --sims 200 --threads 1" \
-    --engine-b "python -m lucidtree.gtp --model models/latest.pt --sims 200 --threads 1" \
+    --engine-b "python -m lucidtree.gtp --model models/v1.pt --sims 200 --threads 1" \
     --name-a v2 --name-b v1 --games 100 --parallel 8 --openings data/raw/sgf
 ```
 
@@ -478,15 +478,15 @@ LucidTree speaks GTP (Go Text Protocol), so it can play against itself, other ch
 
 ```bash
 # Run LucidTree as a GTP engine (also works in Sabaki, GoGui, ...)
-uv run python -m lucidtree.gtp --model models/latest.pt --sims 400 --device cpu
+uv run python -m lucidtree.gtp --model models/v1.pt --sims 400 --device cpu
 
 # Play a match and estimate the Elo difference
 uv run python -m scripts.match \
     --engine-a "python -m lucidtree.gtp --model models/v2.pt --sims 200 --threads 1" \
-    --engine-b "python -m lucidtree.gtp --model models/latest.pt --sims 200 --threads 1" \
-    --name-a v2 --name-b latest --games 100 --parallel 4 \
+    --engine-b "python -m lucidtree.gtp --model models/v1.pt --sims 200 --threads 1" \
+    --name-a v2 --name-b v1 --games 100 --parallel 4 \
     --openings data/raw/sgf --opening-moves 8 \
-    --referee "gnugo --mode gtp --chinese-rules" --out matches/v2-vs-latest
+    --referee "gnugo --mode gtp --chinese-rules" --out matches/v2-vs-v1
 ```
 
 - Games come in pairs that share an opening (the first `--opening-moves` moves of a random SGF game) with colours swapped. Without `--openings`, two deterministic engines replay the same two games; the summary warns about duplicates. The engine's `--randomize-moves N` adds variety as well.

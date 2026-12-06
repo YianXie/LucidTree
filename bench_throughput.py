@@ -29,7 +29,7 @@ from lucidtree.mcts.search import MCTS
 C_PUCT = 1.25  # NOTE: analysis.py defaults to 1.5 -- set this explicitly
 DIRICHLET_ALPHA = 0.0
 DIRICHLET_EPSILON = 0.0
-MODEL = "latest"
+MODEL = "v1"
 # -----------------------------------------------------------------------------
 
 

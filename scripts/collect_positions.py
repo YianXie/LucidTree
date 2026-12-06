@@ -285,7 +285,7 @@ def main() -> None:
     parser.add_argument("--c-puct", type=float, default=1.25)
     parser.add_argument("--dirichlet-alpha", type=float, default=0.0)
     parser.add_argument("--dirichlet-epsilon", type=float, default=0.0)
-    parser.add_argument("--model", default="latest")
+    parser.add_argument("--model", default="v1")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--out", type=Path, default=Path("data/collected"))
     parser.add_argument("--overwrite", action="store_true")

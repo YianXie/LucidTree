@@ -1,7 +1,7 @@
 """
 Run LucidTree as a GTP engine on stdin/stdout.
 
-    uv run python -m lucidtree.gtp                                  # latest.pt, MCTS 400 sims
+    uv run python -m lucidtree.gtp                                  # v1.pt, MCTS 400 sims
     uv run python -m lucidtree.gtp --model models/v2.pt --sims 800 --device mps
     uv run python -m lucidtree.gtp --algo nn                        # policy head only
     uv run python -m lucidtree.gtp --algo random                    # no network
@@ -32,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=None,
-        help="checkpoint: a .pt path, or a name under models/ (default: latest)",
+        help="checkpoint: a .pt path, or a name under models/ (default: v1)",
     )
     parser.add_argument(
         "--device", default="cpu", help="torch device: cpu, mps or cuda (default: cpu)"

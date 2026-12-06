@@ -107,7 +107,7 @@ def model_available() -> bool:
     stats the checkpoint file.
 
     Returns:
-        bool: True if models/latest.pt exists and loads, False otherwise
+        bool: True if models/v1.pt exists and loads, False otherwise
     """
     try:
         load_model()

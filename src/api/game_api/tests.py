@@ -203,7 +203,7 @@ class TestHealthView:
 
     @patch(
         "api.game_api.services.load_model",
-        side_effect=FileNotFoundError("Model file not found: 'latest.pt'"),
+        side_effect=FileNotFoundError("Model file not found: 'v1.pt'"),
     )
     def test_health_reports_missing_model(
         self, _load: Any, api_client: APIClient
@@ -407,7 +407,7 @@ class TestParamValidation:
             **_valid_params(),
             "select_by": "visit_count",
             "use_alpha_beta": False,
-            "model": "latest",
+            "model": "v1",
         }
         s = AnalyzeRequestSerializer(data=_valid_payload(params=params))
         assert s.is_valid(), s.errors
@@ -447,9 +447,7 @@ class TestModelNameResolution:
     def test_plain_name_resolves_inside_models(self) -> None:
         from lucidtree.nn.agent import model_path_for_name, root
 
-        assert (
-            model_path_for_name("latest") == (root / "models" / "latest.pt").resolve()
-        )
+        assert model_path_for_name("v1") == (root / "models" / "v1.pt").resolve()
 
 
 class TestAdminRemoved:

@@ -32,7 +32,7 @@ def model_path_for_name(name: str) -> Path:
     Resolve a checkpoint name to models/<name>.pt
 
     Args:
-        name (str): the checkpoint name, e.g. "latest"
+        name (str): the checkpoint name, e.g. "v1"
 
     Raises:
         ValueError: if the name is not a plain file stem (letters, digits,
@@ -76,7 +76,7 @@ def load_model(
 
     Args:
         model (Path | str | None, optional): the path to the model to load. Defaults to None.
-            If None, loads the default model from the models directory (latest.pt).
+            If None, loads the default model from the models directory (v1.pt).
             If a string, it is assumed to be the name of the model and is loaded from the models directory.
             If a Path, it is assumed to be the path to the model and is loaded from the given path.
         device (torch.device | None, optional): the device to load the model onto.
@@ -99,7 +99,7 @@ def load_model(
     elif isinstance(model, str):
         path = model_path_for_name(model)
     else:
-        path = root / "models/latest.pt"
+        path = root / "models/v1.pt"
 
     if not path.exists():
         raise FileNotFoundError(
@@ -157,7 +157,7 @@ def pick_moves_mcts(
         to_play (Player): the player to play
         model (PolicyValueModel | Path | str | None, optional): the model, or the path to the
             model to load. Defaults to None. A PolicyValueModel is used as-is.
-            If None, loads the default model from the models directory (latest.pt).
+            If None, loads the default model from the models directory (v1.pt).
             If a string, it is assumed to be the name of the model and is loaded from the models directory.
             If a Path, it is assumed to be the path to the model and is loaded from the given path.
         **kwargs: additional keyword arguments
