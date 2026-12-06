@@ -454,6 +454,29 @@ If there are any issues while developing, feel free to create an issue under the
 
 Happy developing!
 
+## Training the v2 Network
+
+v2 is a residual network with global pooling, trained on 18 input planes (stones, liberties, the last 6 moves, ko, side to move) with all 8 board symmetries applied on the fly. It trains on CUDA, Apple-silicon GPUs (MPS) or CPU.
+
+```bash
+# 1. Build filtered, compact v2 shards from the raw SGFs (uses most CPU cores)
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
+
+# 2. Train (writes the best checkpoint to models/v2.pt; --help lists every option)
+uv run python -m lucidtree.nn.train --arch v2 --epochs 20
+
+# Quick trial on 5% of the data first, to check speed:
+uv run python -m lucidtree.nn.train --arch v2 --epochs 1 --data-fraction 0.05 --out models/v2-trial.pt
+
+# 3. Compare against the current model (see "Measuring Strength")
+uv run python -m scripts.match \
+    --engine-a "python -m lucidtree.gtp --model models/v2.pt --sims 200 --threads 1" \
+    --engine-b "python -m lucidtree.gtp --model models/latest.pt --sims 200 --threads 1" \
+    --name-a v2 --name-b v1 --games 100 --parallel 8 --openings data/raw/sgf
+```
+
+Dataset build logs how many games were skipped and why (handicap, komi out of range, no result, ...). If many games are dropped for komi, widen `--min-komi`/`--max-komi`. `--amp on` enables bf16 mixed precision on MPS, which is faster but less tested; the default is full float32. v1 checkpoints keep working everywhere: the checkpoint records its architecture.
+
 ## Measuring Strength
 
 LucidTree speaks GTP (Go Text Protocol), so it can play against itself, other checkpoints, or any GTP engine such as GnuGo (`brew install gnu-go`) or KataGo.

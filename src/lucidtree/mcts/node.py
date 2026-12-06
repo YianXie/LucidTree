@@ -12,7 +12,7 @@ from lucidtree.constants import BLACK_COLOR, BOARD_SIZE, INFINITY, KOMI, RULES
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import row_col_to_index
 from lucidtree.go.player import Player
-from lucidtree.nn.features import encode_board
+from lucidtree.nn.features_v2 import encode_for_model
 
 # A network evaluation, keyed by the bytes of the encoded input tensor:
 # (softmax policy over all actions, value for the side to move).
@@ -105,7 +105,8 @@ class Node:
             idx = row_col_to_index(row, col)
             self.legal_mask[idx] = True
 
-        encoded = encode_board(self.board)
+        # v1 models get features.encode_board, exactly as before.
+        encoded = encode_for_model(model, self.board)
 
         # The cache key is a digest of the encoded input tensor itself, so two
         # positions share an entry only when the bytes the network reads are

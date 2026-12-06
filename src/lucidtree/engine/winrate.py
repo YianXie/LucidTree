@@ -6,7 +6,7 @@ from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 from lucidtree.nn.agent import get_policy_value
 from lucidtree.nn.features import value_to_winrate
-from lucidtree.nn.model import PolicyValueNetwork
+from lucidtree.nn.model import PolicyValueModel
 
 
 def generate_winrate(
@@ -14,7 +14,7 @@ def generate_winrate(
     *,
     device: torch.device,
     temperature: float,
-    model: PolicyValueNetwork,
+    model: PolicyValueModel,
 ) -> list[dict[str, float]]:
     """
     Generate the winrate after each move of a game
@@ -24,7 +24,7 @@ def generate_winrate(
             with PASS_MOVE_POSITION for a pass
         device (torch.device): the device to use (e.g., cpu)
         temperature (float): the temperature to apply to the neural network
-        model (PolicyValueNetwork): the nn model
+        model (PolicyValueModel): the nn model
 
     Returns:
         dict[str, float]: the winrate in the format {black: x, white: x}

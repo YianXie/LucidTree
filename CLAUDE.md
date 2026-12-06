@@ -48,6 +48,11 @@ uv run python bench_throughput.py 16384      # single budget
 uv run python -m scripts.collect_positions --positions 40 --workers 6
 uv run python -m scripts.collect_positions --bench 1,2,4,6,8
 
+# v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
+uv run python -m lucidtree.nn.train --arch v2 --epochs 20          # writes models/v2.pt
+uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
+
 # GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
 uv run python -m lucidtree.gtp --model models/latest.pt --sims 400
 uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --threads 1" \
@@ -83,13 +88,15 @@ src/
     minimax/      # Alpha-beta pruning
     gtp/          # GTP engine (engine.py, `python -m lucidtree.gtp`) and match runner (match.py)
     nn/           # Neural network model, training, inference
-      model.py       # PolicyValueNetwork (CNN)
+      model.py       # PolicyValueModel base, PolicyValueNetwork (v1), ResNetPolicyValueNetwork (v2), build_model
       agent.py       # load_model + pick_moves_{mcts,nn,minimax}, get_policy_value
-      features.py    # encode_board (6 planes), value_to_winrate
+      features.py    # encode_board (v1, 6 planes), value_to_winrate
+      features_v2.py # encode_board_v2 (18 planes), encode_for_model, 8-symmetry helpers
       train.py       # Training loop
       evaluate.py    # Validation/test evaluation
       split.py       # Split a game into training positions
-      datasets/      # SGF parsing/tools, gokifu downloader, SGF + precomputed NPZ datasets
+      datasets/      # SGF parsing/tools, gokifu downloader, SGF + precomputed NPZ datasets,
+                     # build_v2.py (filtered, bit-packed v2 shards)
   api/            # Django REST API
     api/          # Django project settings + root URLs
     game_api/     # /api/ endpoints (views, serializers, services)
@@ -115,6 +122,27 @@ render-build.sh   # Render deploy build: collectstatic, migrate, download checkp
 `features.encode_board` produces the 6 input planes: black stones, white stones, empty points,
 side-to-play (all-ones plane when black), last move, ko point. It encodes only the current
 position — there is no move history stack.
+
+**v2** (`ResNetPolicyValueNetwork`, `--arch v2`): stem + 6 residual blocks × 128 channels
+(BatchNorm), KataGo-style global-pooling bias in every 3rd block and in the policy head, pooled
+(not flattened) value head; ~1.3× a v1 evaluation on CPU. Its 18 planes (`features_v2.py`) are
+own/opponent stones, empty, ones, own/opp groups with 1/2/3+ liberties, ko, the last 6 moves,
+and a black-to-move plane. Every model has `feature_set` ("v1"/"v2") and `config()`;
+`encode_for_model(model, board)` picks the encoder (MCTS `Node.expand`, `get_policy_value`), and
+`build_model(checkpoint["model_config"])` rebuilds the architecture (no `model_config` = v1), so
+v1 checkpoints such as the deployed `latest.pt` load unchanged. Code that accepts a network is
+typed `PolicyValueModel`.
+
+v2 data (`datasets/build_v2.py`) drops games that are not 19×19, have handicap/setup stones, a
+komi outside 5.5–7.5 (Chinese stone komi 3.75 = 7.5), no winner or fewer than 30 moves; splits by
+game; and stores one orientation per position bit-packed. `PackedPolicyValueDataset(augment=True)`
+applies a random one of the 8 symmetries per read (`apply_symmetry` + `POLICY_PERMUTATIONS`).
+
+`train.py` is a CLI (`--help`): per-arch defaults (v1: constant 2.8e-4, `data/processed`,
+`models/latest.pt`; v2: peak 1e-3, 1000 warmup steps, cosine to 2%, `data/processed_v2`,
+`models/v2.pt`), `--device auto` (CUDA > MPS > CPU), `--amp` (fp16 on CUDA, bf16 on MPS; off by
+default except CUDA). It only resumes with `--resume`, and refuses a checkpoint whose
+`model_config` differs.
 
 Training (`train.py`) is supervised on professional SGF games (`data/raw/sgf`, ~23k games,
 preprocessed into ~300 `.npz` shards under `data/processed/{train,val,test}`), using

@@ -16,8 +16,8 @@ from lucidtree.go.coordinates import index_to_row_col
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 from lucidtree.minimax.search import next_best_moves
-from lucidtree.nn.features import encode_board
-from lucidtree.nn.model import PolicyValueNetwork
+from lucidtree.nn.features_v2 import encode_for_model
+from lucidtree.nn.model import PolicyValueModel, build_model
 
 # fmt: on
 
@@ -53,7 +53,7 @@ def model_path_for_name(name: str) -> Path:
 # includes the file's mtime and size so a replaced checkpoint is picked up
 # without a restart. Bounded because each distinct device/checkpoint keeps a
 # full model in memory.
-_MODEL_CACHE: OrderedDict[tuple[str, int, int, str], PolicyValueNetwork] = OrderedDict()
+_MODEL_CACHE: OrderedDict[tuple[str, int, int, str], PolicyValueModel] = OrderedDict()
 _MODEL_CACHE_SIZE = 4
 _MODEL_CACHE_LOCK = threading.Lock()
 
@@ -70,7 +70,7 @@ def load_model(
     device: torch.device | None = None,
     *,
     use_cache: bool = True,
-) -> PolicyValueNetwork:
+) -> PolicyValueModel:
     """
     Load the Neural Network model
 
@@ -92,7 +92,7 @@ def load_model(
         ValueError: if a string model name could point outside models/
 
     Returns:
-        PolicyValueNetwork: the loaded model
+        PolicyValueModel: the loaded model
     """
     if isinstance(model, Path):
         path = model
@@ -131,10 +131,13 @@ def load_model(
         return checkpoint_model
 
 
-def _load_checkpoint(path: Path, device: torch.device) -> PolicyValueNetwork:
-    """Read a checkpoint file into a fresh PolicyValueNetwork on `device`."""
+def _load_checkpoint(path: Path, device: torch.device) -> PolicyValueModel:
+    """
+    Read a checkpoint file into a fresh model on `device`. The architecture
+    comes from the checkpoint's `model_config` (absent means v1).
+    """
     checkpoint = torch.load(path, map_location=device, weights_only=True)
-    checkpoint_model = PolicyValueNetwork()
+    checkpoint_model = build_model(checkpoint.get("model_config"))
     checkpoint_model.load_state_dict(checkpoint["model_state_dict"])
     return checkpoint_model.to(device)
 
@@ -143,7 +146,7 @@ def _load_checkpoint(path: Path, device: torch.device) -> PolicyValueNetwork:
 def pick_moves_mcts(
     board: Board,
     to_play: Player,
-    model: PolicyValueNetwork | Path | str | None = None,
+    model: PolicyValueModel | Path | str | None = None,
     **kwargs: Any,
 ) -> tuple[list[tuple[int, int]], list[int]]:
     """
@@ -152,8 +155,8 @@ def pick_moves_mcts(
     Args:
         board (Board): the current board state
         to_play (Player): the player to play
-        model (PolicyValueNetwork | Path | str | None, optional): the model, or the path to the
-            model to load. Defaults to None. A PolicyValueNetwork is used as-is.
+        model (PolicyValueModel | Path | str | None, optional): the model, or the path to the
+            model to load. Defaults to None. A PolicyValueModel is used as-is.
             If None, loads the default model from the models directory (latest.pt).
             If a string, it is assumed to be the name of the model and is loaded from the models directory.
             If a Path, it is assumed to be the path to the model and is loaded from the given path.
@@ -187,7 +190,7 @@ def pick_moves_mcts(
 
 @torch.no_grad()
 def pick_moves_nn(
-    model: PolicyValueNetwork,
+    model: PolicyValueModel,
     board: Board,
     **kwargs: Any,
 ) -> list[tuple[int, int]]:
@@ -195,7 +198,7 @@ def pick_moves_nn(
     Pick the next best move given the board, model, device, and temperature
 
     Args:
-        model (PolicyValueNetwork): the model to use
+        model (PolicyValueModel): the model to use
         board (Board): the current board state
         **kwargs: additional keyword arguments
 
@@ -279,7 +282,7 @@ def pick_moves_minimax(
 
 @torch.no_grad()
 def get_policy_value(
-    model: PolicyValueNetwork,
+    model: PolicyValueModel,
     board: Board,
     *,
     device: torch.device,
@@ -289,7 +292,7 @@ def get_policy_value(
     Get the policy and value from the model
 
     Args:
-        model (PolicyValueNetwork): the model to use
+        model (PolicyValueModel): the model to use
         board (Board): the current board state
         device (torch.device): device for model and input tensors
         temperature (float): softmax temperature; <= 0 uses unscaled logits
@@ -297,7 +300,7 @@ def get_policy_value(
     model.eval()
     model = model.to(device)
 
-    x = encode_board(board)
+    x = encode_for_model(model, board)
     x = x.unsqueeze(0).to(device)
     x = x.float()
 
