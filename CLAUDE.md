@@ -48,6 +48,11 @@ uv run python bench_throughput.py 16384      # single budget
 uv run python -m scripts.collect_positions --positions 40 --workers 6
 uv run python -m scripts.collect_positions --bench 1,2,4,6,8
 
+# GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
+uv run python -m lucidtree.gtp --model models/latest.pt --sims 400
+uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --threads 1" \
+    --engine-b "gnugo --mode gtp --chinese-rules" --games 50 --parallel 4 --openings data/raw/sgf
+
 # Regenerate the MCTS golden master (only when the search is meant to change)
 uv run python tests/golden/generate_golden.py
 ```
@@ -60,8 +65,9 @@ low bits differ across CPU/BLAS backends), so it is not run in CI: run it locall
 machine that generated `golden.npz`. Do not regenerate `golden.npz` to
 make a failure go away — a failure on that machine means the search changed.
 
-There is no CLI or local GUI (the old `cli/` package and the pygame `interactive_board.py`
-were removed) — exercise the engine through the API or directly from Python.
+There is no local GUI (the old `cli/` package and the pygame `interactive_board.py` were
+removed). Exercise the engine through the API, from Python, or over GTP (`python -m
+lucidtree.gtp`, which any GTP GUI such as Sabaki can drive).
 
 ## Architecture
 
@@ -75,6 +81,7 @@ src/
     engine/       # analysis.py (algorithm dispatch), winrate.py (per-move winrate)
     mcts/         # Monte Carlo Tree Search (search.py, node.py)
     minimax/      # Alpha-beta pruning
+    gtp/          # GTP engine (engine.py, `python -m lucidtree.gtp`) and match runner (match.py)
     nn/           # Neural network model, training, inference
       model.py       # PolicyValueNetwork (CNN)
       agent.py       # load_model + pick_moves_{mcts,nn,minimax}, get_policy_value
@@ -89,7 +96,7 @@ src/
     common/       # Shared exceptions and request-parsing utilities
 tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
-scripts/          # ci-local.sh, download_checkpoint.py, collect_positions.py
+scripts/          # ci-local.sh, download_checkpoint.py, collect_positions.py, match.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints, latest.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
@@ -158,6 +165,16 @@ MCTS specifics worth knowing before touching it:
 `engine/analysis.py::analyze_position` dispatches on the request's `algo` (`"mcts"`, `"nn"`,
 `"minimax"`), and handles `params` such as `seed` and `max_time_ms`. All algorithms require a
 19×19 board; anything else raises `BadRequestError`.
+
+### Strength measurement (`lucidtree.gtp`)
+
+`engine.GtpEngine` is the protocol loop; move choice is a `MovePicker` (`NetworkPicker` wraps
+the unmodified `MCTS`/policy head, `RandomPicker` is a network-free baseline). Sampling the first
+moves (`--randomize-moves`) and resigning happen in the picker, outside the search, so the
+golden master is unaffected. `match.py` imports no torch: it runs engines as subprocesses,
+keeps the authoritative game record on its own `Board` (illegal move or genmove error =
+forfeit, other engine failures = void), scores with an optional referee's `final_score`
+(else the naive count), and reports Elo with a 95% CI. Engine default rules are `chinese`.
 
 ### REST API (`src/api/`)
 

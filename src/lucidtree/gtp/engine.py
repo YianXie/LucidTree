@@ -1,0 +1,495 @@
+"""
+A GTP (Go Text Protocol, version 2) front end for LucidTree.
+
+Run it with ``python -m lucidtree.gtp``; any GTP controller (the match runner in
+:mod:`lucidtree.gtp.match`, GoGui, Sabaki, gogui-twogtp, ...) can then drive it.
+
+The protocol layer (:class:`GtpEngine`) is separate from move choice: it takes a
+:class:`MovePicker`, so it can be tested without a network, and new pickers
+(another search, a different checkpoint format) slot in without touching GTP.
+"""
+
+from __future__ import annotations
+
+import random
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, TextIO
+
+import numpy as np
+
+from lucidtree.constants import (
+    BLACK_COLOR,
+    BOARD_SIZE,
+    EMPTY_COLOR,
+    KOMI,
+    PASS_INDEX,
+    PASS_MOVE_POSITION,
+    WHITE_COLOR,
+)
+from lucidtree.go.board import Board
+from lucidtree.go.coordinates import (
+    gtp_to_row_col,
+    index_to_row_col,
+    row_col_to_gtp,
+    row_col_to_index,
+)
+from lucidtree.go.exceptions import (
+    GameOverError,
+    IllegalMoveError,
+    InvalidCoordinateError,
+)
+from lucidtree.go.player import Player
+
+if TYPE_CHECKING:
+    import torch
+
+    from lucidtree.nn.model import PolicyValueNetwork
+
+ENGINE_NAME = "LucidTree"
+ENGINE_VERSION = "0.1.0"
+GTP_RULES = ("chinese", "japanese")
+
+
+class GtpError(Exception):
+    """A command failed; the message is sent back as the GTP error text."""
+
+
+@dataclass
+class MoveChoice:
+    """
+    The result of a move search.
+
+    Attributes:
+        position: the (row, col) to play, `PASS_MOVE_POSITION` to pass, or None to resign
+        winrate: the side to move's estimated win probability in [0, 1], if known
+    """
+
+    position: tuple[int, int] | None
+    winrate: float | None = None
+
+
+class MovePicker(Protocol):
+    """Chooses a move for the side to move on `board`."""
+
+    def pick(self, board: Board, komi: float, rules: str) -> MoveChoice: ...
+
+
+def new_board(size: int = BOARD_SIZE) -> Board:
+    """Return an empty board whose two players know each other as opponents."""
+    black = Player.black()
+    white = Player.white()
+    black.opponent = white
+    white.opponent = black
+    return Board(size, black, white)
+
+
+def parse_color(token: str) -> int:
+    """
+    Parse a GTP color ("b", "black", "w", "white"; any case).
+
+    Raises:
+        GtpError: if the token is not a color
+    """
+    lowered = token.lower()
+    if lowered in ("b", "black"):
+        return BLACK_COLOR
+    if lowered in ("w", "white"):
+        return WHITE_COLOR
+    raise GtpError("invalid color")
+
+
+def parse_vertex(token: str) -> tuple[int, int]:
+    """
+    Parse a GTP vertex ("D4", "pass"; any case) into (row, col).
+
+    Raises:
+        GtpError: if the token is not a vertex on a 19x19 board
+    """
+    try:
+        position = gtp_to_row_col(token)
+    except (InvalidCoordinateError, ValueError):
+        raise GtpError("invalid vertex") from None
+    if position != PASS_MOVE_POSITION and not all(
+        0 <= value < BOARD_SIZE for value in position
+    ):
+        # gtp_to_row_col accepts any letter/number pair, e.g. "Z99".
+        raise GtpError("invalid vertex")
+    return position
+
+
+def format_vertex(position: tuple[int, int]) -> str:
+    """Format (row, col) as a GTP vertex; passes become "pass"."""
+    if position == PASS_MOVE_POSITION:
+        return "pass"
+    return row_col_to_gtp(*position)
+
+
+def _is_own_eye(board: Board, row: int, col: int, color: int) -> bool:
+    """True if every on-board orthogonal neighbor of (row, col) is `color`."""
+    size = board.size
+    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        r, c = row + dr, col + dc
+        if 0 <= r < size and 0 <= c < size and board.state[r][c].color != color:
+            return False
+    return True
+
+
+class RandomPicker:
+    """
+    Plays a uniformly random legal move that does not fill its own eye, and
+    passes when none is left. A cheap, network-free baseline (and test double).
+    """
+
+    def __init__(self, seed: int | None = None) -> None:
+        self.rng = random.Random(seed)
+
+    def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
+        color = board.get_current_player().get_color()
+        candidates = [
+            move.get_position()
+            for move in board.get_legal_moves(color)
+            if not move.is_passed()
+            and not _is_own_eye(board, *move.get_position(), color)
+        ]
+        if not candidates:
+            return MoveChoice(PASS_MOVE_POSITION)
+        return MoveChoice(self.rng.choice(candidates))
+
+
+class NetworkPicker:
+    """
+    Picks moves with a LucidTree checkpoint, either through MCTS or straight
+    from the policy head ("nn").
+
+    The search itself is the unmodified :class:`lucidtree.mcts.search.MCTS`;
+    this class only decides what to do with its result:
+
+    - for the first `randomize_moves` moves of a game it samples a move in
+      proportion to the root visit counts (the policy, for "nn") instead of
+      taking the best one, so that two deterministic engines do not replay the
+      same game every time;
+    - it resigns once the chosen move's winrate has stayed below
+      `resign_threshold` for `resign_consecutive` of its own moves in a row.
+    """
+
+    def __init__(
+        self,
+        model: PolicyValueNetwork,
+        device: torch.device,
+        *,
+        algo: str = "mcts",
+        num_simulations: int = 400,
+        c_puct: float = 1.5,
+        randomize_moves: int = 0,
+        resign_threshold: float = 0.0,
+        resign_consecutive: int = 3,
+        seed: int | None = None,
+    ) -> None:
+        if algo not in ("mcts", "nn"):
+            raise ValueError(f"algo must be 'mcts' or 'nn', got {algo!r}")
+        self.model = model
+        self.device = device
+        self.algo = algo
+        self.num_simulations = num_simulations
+        self.c_puct = c_puct
+        self.randomize_moves = randomize_moves
+        self.resign_threshold = resign_threshold
+        self.resign_consecutive = resign_consecutive
+        self.rng = np.random.default_rng(seed)
+        self._low_winrate_streak = 0
+
+    def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
+        sample = len(board.get_all_moves()) < self.randomize_moves
+        if self.algo == "mcts":
+            index, winrate = self._pick_mcts(board, komi, rules, sample)
+        else:
+            index, winrate = self._pick_nn(board, sample)
+
+        if winrate < self.resign_threshold:
+            self._low_winrate_streak += 1
+        else:
+            self._low_winrate_streak = 0
+        if (
+            self.resign_threshold > 0.0
+            and self._low_winrate_streak >= self.resign_consecutive
+        ):
+            return MoveChoice(None, winrate)
+
+        position = (
+            PASS_MOVE_POSITION if index == PASS_INDEX else index_to_row_col(index)
+        )
+        return MoveChoice(position, winrate)
+
+    def reset(self) -> None:
+        """Forget per-game state (called on clear_board)."""
+        self._low_winrate_streak = 0
+
+    def _choose(self, weights: np.ndarray, sample: bool) -> int:
+        if sample and weights.sum() > 0:
+            return int(self.rng.choice(weights.size, p=weights / weights.sum()))
+        return int(np.argmax(weights))
+
+    def _pick_mcts(
+        self, board: Board, komi: float, rules: str, sample: bool
+    ) -> tuple[int, float]:
+        from lucidtree.mcts.search import MCTS
+
+        mcts = MCTS(model=self.model, device=self.device)
+        root = mcts.run(
+            board=board.copy(),
+            to_play=board.get_current_player(),
+            num_simulations=self.num_simulations,
+            c_puct=self.c_puct,
+            komi=komi,
+            rules=rules,
+        )
+        visits = np.where(root.legal_mask, root.N, 0).astype(np.float64)
+        if visits.sum() == 0:
+            # Too few simulations to visit anything: fall back to the prior.
+            visits = np.where(root.legal_mask, root.P, 0).astype(np.float64)
+        index = self._choose(visits, sample)
+        # root.W is from the root player's point of view (see MCTS._backup).
+        q = root.Q(index) if root.N[index] > 0 else 0.0
+        return index, (q + 1.0) / 2.0
+
+    def _pick_nn(self, board: Board, sample: bool) -> tuple[int, float]:
+        import torch
+
+        from lucidtree.nn.agent import get_policy_value
+
+        with torch.no_grad():
+            probs_t, value = get_policy_value(self.model, board, device=self.device)
+        probs = probs_t.detach().cpu().numpy().astype(np.float64)
+        legal = np.zeros(probs.size, dtype=np.bool_)
+        color = board.get_current_player().get_color()
+        for move in board.get_legal_moves(color):
+            if move.is_passed():
+                legal[PASS_INDEX] = True
+            else:
+                legal[row_col_to_index(*move.get_position())] = True
+        probs = np.where(legal, probs, 0.0)
+        if probs.sum() == 0:
+            probs = legal.astype(np.float64)
+        return self._choose(probs, sample), (value + 1.0) / 2.0
+
+
+class GtpEngine:
+    """
+    The GTP command loop. It keeps the game record as a :class:`Board` and asks
+    its :class:`MovePicker` for a move on ``genmove``.
+
+    Only 19x19 is supported, since the network is 19x19 only. Time-control
+    commands are accepted and ignored: strength is set by the simulation count.
+    """
+
+    def __init__(
+        self,
+        picker: MovePicker,
+        *,
+        komi: float = KOMI,
+        rules: str = "chinese",
+    ) -> None:
+        if rules not in GTP_RULES:
+            raise ValueError(f"rules must be one of {GTP_RULES}, got {rules!r}")
+        self.picker = picker
+        self.komi = komi
+        self.rules = rules
+        self.board = new_board()
+        self.last_winrate: float | None = None
+        self._commands: dict[str, Callable[[list[str]], str]] = {
+            "protocol_version": lambda args: "2",
+            "name": lambda args: ENGINE_NAME,
+            "version": lambda args: ENGINE_VERSION,
+            "known_command": self._known_command,
+            "list_commands": lambda args: "\n".join(sorted(self._commands)),
+            "quit": lambda args: "",
+            "boardsize": self._boardsize,
+            "clear_board": self._clear_board,
+            "komi": self._komi,
+            "play": self._play,
+            "genmove": self._genmove,
+            "undo": self._undo,
+            "showboard": self._showboard,
+            "final_score": self._final_score,
+            "time_settings": lambda args: "",
+            "time_left": lambda args: "",
+            "lucidtree-winrate": self._winrate,
+        }
+
+    # -- protocol loop -------------------------------------------------------
+
+    def handle(self, line: str) -> tuple[str, bool]:
+        """
+        Handle one line of input.
+
+        Returns:
+            tuple[str, bool]: the full response text (including the trailing
+                blank line; empty for blank/comment lines) and whether the
+                engine should exit
+        """
+        line = line.split("#", 1)[0].replace("\t", " ").strip()
+        if not line:
+            return "", False
+        tokens = line.split()
+        command_id = ""
+        if tokens[0].isdigit():
+            command_id = tokens.pop(0)
+            if not tokens:
+                return f"?{command_id} missing command\n\n", False
+        name, args = tokens[0].lower(), tokens[1:]
+
+        handler = self._commands.get(name)
+        if handler is None:
+            return f"?{command_id} unknown command\n\n", False
+        try:
+            result = handler(args)
+        except GtpError as exc:
+            return f"?{command_id} {exc}\n\n", False
+        text = f"={command_id} {result}" if result else f"={command_id}"
+        return text + "\n\n", name == "quit"
+
+    def run(self, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> None:
+        """Read commands until ``quit`` or end of input."""
+        for line in stdin:
+            response, done = self.handle(line)
+            if response:
+                stdout.write(response)
+                stdout.flush()
+            if done:
+                break
+
+    # -- commands ------------------------------------------------------------
+
+    def _known_command(self, args: list[str]) -> str:
+        return "true" if args and args[0].lower() in self._commands else "false"
+
+    def _boardsize(self, args: list[str]) -> str:
+        if len(args) != 1 or not args[0].isdigit():
+            raise GtpError("syntax error")
+        if int(args[0]) != BOARD_SIZE:
+            raise GtpError("unacceptable size")
+        self._clear_board([])
+        return ""
+
+    def _clear_board(self, args: list[str]) -> str:
+        self.board = new_board()
+        self.last_winrate = None
+        reset = getattr(self.picker, "reset", None)
+        if callable(reset):
+            reset()
+        return ""
+
+    def _komi(self, args: list[str]) -> str:
+        try:
+            self.komi = float(args[0])
+        except IndexError, ValueError:
+            raise GtpError("syntax error") from None
+        return ""
+
+    def _play(self, args: list[str]) -> str:
+        if len(args) != 2:
+            raise GtpError("syntax error")
+        color = parse_color(args[0])
+        position = parse_vertex(args[1])
+        try:
+            self.board.place_move(position, color)
+        except IllegalMoveError, GameOverError:
+            raise GtpError("illegal move") from None
+        return ""
+
+    def _genmove(self, args: list[str]) -> str:
+        if len(args) != 1:
+            raise GtpError("syntax error")
+        color = parse_color(args[0])
+        if self.board.is_terminate():
+            # Both sides have passed; keep passing rather than error out.
+            return "pass"
+        self.board.set_current_player(color)
+        choice = self.picker.pick(self.board, self.komi, self.rules)
+        self.last_winrate = choice.winrate
+        if choice.position is None:
+            return "resign"
+        try:
+            self.board.place_move(choice.position, color)
+        except (IllegalMoveError, GameOverError) as exc:
+            raise GtpError(f"engine chose an illegal move: {exc}") from None
+        return format_vertex(choice.position)
+
+    def _undo(self, args: list[str]) -> str:
+        if not self.board.get_all_moves():
+            raise GtpError("cannot undo")
+        self.board.undo()
+        return ""
+
+    def _showboard(self, args: list[str]) -> str:
+        symbols = {BLACK_COLOR: "X", WHITE_COLOR: "O", EMPTY_COLOR: "."}
+        letters = "ABCDEFGHJKLMNOPQRST"
+        lines = ["   " + " ".join(letters)]
+        for row in range(BOARD_SIZE - 1, -1, -1):
+            cells = " ".join(
+                symbols[self.board.state[row][col].color] for col in range(BOARD_SIZE)
+            )
+            lines.append(f"{row + 1:2d} {cells}")
+        return "\n" + "\n".join(lines)
+
+    def _final_score(self, args: list[str]) -> str:
+        """
+        Score with the board's naive count (every stone alive). Use a stronger
+        referee such as GnuGo when the game did not end with dead stones
+        captured.
+        """
+        black, white = self.board.calculate_score(komi=self.komi, rules=self.rules)
+        if black == white:
+            return "0"
+        winner = "B" if black > white else "W"
+        return f"{winner}+{abs(black - white):g}"
+
+    def _winrate(self, args: list[str]) -> str:
+        """The last genmove's winrate for the side that moved, or "unknown"."""
+        return "unknown" if self.last_winrate is None else f"{self.last_winrate:.4f}"
+
+
+def build_picker(
+    *,
+    algo: str,
+    model: str | None,
+    device: str,
+    num_simulations: int,
+    c_puct: float,
+    randomize_moves: int,
+    resign_threshold: float,
+    resign_consecutive: int,
+    seed: int | None,
+) -> MovePicker:
+    """
+    Build the picker for the command-line options. `model` is a path to a
+    checkpoint file, a name under models/ (e.g. "latest"), or None for latest.pt.
+    """
+    if algo == "random":
+        return RandomPicker(seed)
+
+    import torch
+
+    from lucidtree.nn.agent import load_model
+
+    if seed is not None:
+        torch.manual_seed(seed)
+    torch_device = torch.device(device)
+    model_arg: Path | str | None = None
+    if model is not None:
+        model_arg = Path(model) if Path(model).suffix == ".pt" else model
+    network = load_model(model=model_arg, device=torch_device)
+    return NetworkPicker(
+        network,
+        torch_device,
+        algo=algo,
+        num_simulations=num_simulations,
+        c_puct=c_puct,
+        randomize_moves=randomize_moves,
+        resign_threshold=resign_threshold,
+        resign_consecutive=resign_consecutive,
+        seed=seed,
+    )
