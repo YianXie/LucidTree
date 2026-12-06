@@ -264,7 +264,10 @@ def next_best_moves(
     reached = 0
 
     for d in range(1, depth + 1):
-        if time.perf_counter() >= deadline:
+        # Depth 1 always runs to completion (one static evaluation per legal
+        # move, well under a second on 19x19), so a time limit never leaves
+        # us without a scored move to return.
+        if d > 1 and time.perf_counter() >= deadline:
             break
         scored, completed = _root_search_all_scores_one_depth(
             board,
@@ -273,7 +276,7 @@ def next_best_moves(
             use_alpha_beta=use_alpha_beta,
             komi=komi,
             rules=rules,
-            deadline=deadline,
+            deadline=deadline if d > 1 else None,
         )
         if completed and scored:
             best_moves = _top_positions_from_scores(scored, isMax, include_top_moves)
@@ -281,16 +284,8 @@ def next_best_moves(
         else:
             break
 
-    if best_moves is not None:
-        if stats_out is not None:
-            stats_out["search_depth_reached"] = reached
-        return best_moves
-
+    if best_moves is None:  # depth 1 runs without a deadline, so unreachable
+        raise RuntimeError("minimax produced no scored root moves")
     if stats_out is not None:
-        stats_out["search_depth_reached"] = 0
-
-    player = max_player if isMax else min_player
-    color = player.get_color()
-    moves = _legal_moves_including_pass(board, color)
-    fallback = moves[0]
-    return [_move_to_position(fallback)]
+        stats_out["search_depth_reached"] = reached
+    return best_moves

@@ -1,8 +1,10 @@
 # fmt: off
 
 import random
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 import numpy as np
@@ -24,6 +26,77 @@ from lucidtree.nn.features import value_to_winrate
 from lucidtree.nn.model import PolicyValueNetwork
 
 # fmt: on
+
+# Seeded requests reseed the process-wide RNGs. Holding this lock while one
+# runs keeps two seeded requests from interleaving their random streams.
+_SEED_LOCK = threading.Lock()
+
+
+@contextmanager
+def _seeded_rngs(seed: int) -> Iterator[None]:
+    """
+    Seed Python, NumPy and torch for the duration of the block, then put
+    their previous states back, so a request's seed does not leak into the
+    requests that follow it on the same worker.
+    """
+    with _SEED_LOCK:
+        py_state = random.getstate()
+        np_state = np.random.get_state()
+        devices = (
+            list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
+        )
+        with torch.random.fork_rng(devices=devices):
+            random.seed(seed)
+            np.random.seed(seed)
+            torch.manual_seed(seed)
+            try:
+                yield
+            finally:
+                random.setstate(py_state)
+                np.random.set_state(np_state)
+
+
+def analyze_position(
+    algo: str,
+    board: Board,
+    komi: float,
+    rules: str,
+    to_play: Player,
+    params: dict[str, Any],
+    output: dict[str, Any],
+    *,
+    time_budget_ms: float | None = None,
+) -> dict[str, Any]:
+    """
+    Analyze a position
+
+    See :func:`_analyze_position` for the arguments. When `params.seed` is
+    set, the analysis runs with all RNGs seeded from it and the previous RNG
+    states are restored afterwards.
+
+    Raises:
+        BadRequestError: if params.seed is not an integer, or for any invalid
+            request detail reported by :func:`_analyze_position`
+    """
+    kwargs: dict[str, Any] = {
+        "algo": algo,
+        "board": board,
+        "komi": komi,
+        "rules": rules,
+        "to_play": to_play,
+        "params": params,
+        "output": output,
+        "time_budget_ms": time_budget_ms,
+    }
+    seed = params.get("seed", None)
+    if seed is None or seed == "":
+        return _analyze_position(**kwargs)
+    try:
+        seed = int(seed)
+    except (ValueError, TypeError):
+        raise BadRequestError(f"params.seed must be a valid integer, but got '{seed}'.")
+    with _seeded_rngs(seed):
+        return _analyze_position(**kwargs)
 
 
 def _prediction_graphs(
@@ -73,7 +146,7 @@ def _prediction_graphs(
     return graphs, truncated
 
 
-def analyze_position(
+def _analyze_position(
     algo: str,
     board: Board,
     komi: float,
@@ -122,20 +195,6 @@ def analyze_position(
     if time_budget_ms is not None and time_budget_ms <= 0:
         raise BadRequestError("time_budget_ms must be positive when provided.")
 
-    seed = params.get("seed", None)
-    if seed is not None and seed != "":
-        try:
-            seed = int(seed)
-        except (ValueError, TypeError):
-            raise BadRequestError(
-                f"params.seed must be a valid integer, but got '{seed}'."
-            )
-        random.seed(seed)
-        np.random.seed(seed)
-        torch.manual_seed(seed)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
-
     include_top_moves = output.get("include_top_moves", 5)
     if not isinstance(include_top_moves, int) or include_top_moves < 1:
         raise BadRequestError(
@@ -158,6 +217,12 @@ def analyze_position(
         or board.get_white_player().opponent is None
     ):
         raise BadRequestError("One or more player attributes in the board are None.")
+
+    if board.is_terminate():
+        raise BadRequestError(
+            "The game is already over (two consecutive passes), "
+            "so there is no move to analyze."
+        )
 
     # The network reads the side to move from the board, while the searches
     # take it from `to_play`. Make them agree, so a request whose move list

@@ -632,9 +632,8 @@ class Board:
         if self._is_terminate:
             raise GameOverError("Game is already over!")
 
-        self._ko_positions = None
-
-        # Append to move history
+        # Append to move history (before clearing the ko point, so undo can
+        # restore it)
         self._move_history.append(
             {
                 "type": "pass",
@@ -647,6 +646,9 @@ class Board:
                 "previous_capture_count": None,
             }
         )
+
+        # A pass lifts the ko ban
+        self._ko_positions = None
 
         # Switches the current player
         self.current_player = (
@@ -665,6 +667,14 @@ class Board:
     ) -> tuple[float, float]:
         """
         Estimate the territories for black and white player
+
+        This is a naive count: every stone on the board is treated as alive
+        (there is no dead-stone removal), an empty region counts as territory
+        only if it touches stones of one color, and seki or contested regions
+        count for nobody. It is exact for finished positions where all dead
+        stones have been captured, and only a rough estimate otherwise. MCTS
+        uses it at terminal nodes and minimax at every leaf, so both inherit
+        that roughness.
 
         Args:
             komi (float, optional): the komi to apply for the white player. Defaults to KOMI.
