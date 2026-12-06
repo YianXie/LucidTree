@@ -144,6 +144,9 @@ applies a random one of the 8 symmetries per read (`apply_symmetry` + `POLICY_PE
 `models/v2.pt`), `--device auto` (CUDA > MPS > CPU), `--amp` (fp16 on CUDA, bf16 on MPS; off by
 default except CUDA). It only resumes with `--resume`, and refuses a checkpoint whose
 `model_config` differs.
+`PackedPolicyValueDataset.__getitems__` returns whole collated batches (vectorized unpack +
+augment), so its DataLoaders use `collate_fn=identity_collate`. `train_one_epoch` logs
+samples/s and the share of time spent waiting on the DataLoader every `log_every` batches.
 
 Training (`train.py`) is supervised on professional SGF games (`data/raw/sgf`, ~23k games,
 preprocessed into ~300 `.npz` shards under `data/processed_v1/{train,val,test}`), using

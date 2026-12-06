@@ -472,6 +472,8 @@ uv run python -m scripts.match \
 
 Dataset build logs how many games were skipped and why (handicap, komi out of range, no result, ...). If many games are dropped for komi, widen `--min-komi`/`--max-komi`. `--amp on` enables bf16 mixed precision on MPS, which is faster but less tested; the default is full float32. v1 checkpoints keep working everywhere: the checkpoint records its architecture.
 
+**Speed.** On a GPU (including Apple's MPS) the GPU does the training and the CPU only unpacks and augments batches, so low CPU and RAM use is normal: the whole packed dataset is under 1 GB and does not need to sit in RAM. Every 200 batches the log prints `samples/s` and `waiting for data N%`. If the waiting share stays near 0%, the GPU is the bottleneck, and more loader workers or RAM won't help. To go faster, try `--amp on` (bf16) and a larger batch (`--batch-size 512 --lr 2e-3`), and compare `samples/s` over a short `--data-fraction 0.05` run. If the waiting share is high, raise `--workers`.
+
 ## Measuring Strength
 
 LucidTree speaks GTP (Go Text Protocol), so it can play against itself, other checkpoints, or any GTP engine such as GnuGo (`brew install gnu-go`) or KataGo.

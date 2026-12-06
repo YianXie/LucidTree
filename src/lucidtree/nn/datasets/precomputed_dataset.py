@@ -282,3 +282,56 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
             torch.tensor(y_p, dtype=torch.int64),
             torch.tensor(float(data["y_value"][local_idx]), dtype=torch.float32),
         )
+
+    def __getitems__(
+        self, indices: list[int]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        Fetch a whole batch at once, already collated.
+
+        DataLoader calls this instead of `__getitem__` once per sample when
+        the dataset defines it. Unpacking and augmenting a batch with a few
+        NumPy calls is several times cheaper than doing it per sample and
+        then stacking, which leaves the loader workers mostly idle.
+
+        The result is already a batch, so the DataLoader must not collate it
+        again: pass ``collate_fn=identity_collate``.
+        """
+        from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
+
+        n = len(indices)
+        size = self.board_size
+        packed = None
+        y_policy = np.empty(n, dtype=np.int64)
+        y_value = np.empty(n, dtype=np.float32)
+        located = [self.locate(i) for i in indices]
+        for shard_id in dict.fromkeys(s for s, _ in located):
+            positions = [k for k, (s, _) in enumerate(located) if s == shard_id]
+            local = [located[k][1] for k in positions]
+            data = self._get_shard(shard_id)
+            rows = data["X"][local]
+            if packed is None:
+                packed = np.empty((n, rows.shape[1]), dtype=np.uint8)
+            packed[positions] = rows
+            y_policy[positions] = data["y_policy"][local]
+            y_value[positions] = data["y_value"][local]
+
+        assert packed is not None  # noqa: S101 - indices is non-empty
+        bits = np.unpackbits(packed, axis=1, count=self.planes * size * size)
+        x = bits.reshape(n, self.planes, size, size)
+        if self.augment:
+            symmetries = self._generator().integers(8, size=n)
+            for symmetry in np.unique(symmetries):
+                mask = symmetries == symmetry
+                x[mask] = apply_symmetry(x[mask], int(symmetry))
+            y_policy = POLICY_PERMUTATIONS[symmetries, y_policy]
+        return (
+            torch.from_numpy(x.astype(np.float32)),
+            torch.from_numpy(y_policy),
+            torch.from_numpy(y_value),
+        )
+
+
+def identity_collate(batch: Any) -> Any:
+    """`collate_fn` for datasets whose `__getitems__` already returns a batch."""
+    return batch
