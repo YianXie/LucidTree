@@ -454,6 +454,29 @@ If there are any issues while developing, feel free to create an issue under the
 
 Happy developing!
 
+## Measuring Strength
+
+LucidTree speaks GTP (Go Text Protocol), so it can play against itself, other checkpoints, or any GTP engine such as GnuGo (`brew install gnu-go`) or KataGo.
+
+```bash
+# Run LucidTree as a GTP engine (also works in Sabaki, GoGui, ...)
+uv run python -m lucidtree.gtp --model models/latest.pt --sims 400 --device cpu
+
+# Play a match and estimate the Elo difference
+uv run python -m scripts.match \
+    --engine-a "python -m lucidtree.gtp --model models/v2.pt --sims 200 --threads 1" \
+    --engine-b "python -m lucidtree.gtp --model models/latest.pt --sims 200 --threads 1" \
+    --name-a v2 --name-b latest --games 100 --parallel 4 \
+    --openings data/raw/sgf --opening-moves 8 \
+    --referee "gnugo --mode gtp --chinese-rules" --out matches/v2-vs-latest
+```
+
+- Games come in pairs that share an opening (the first `--opening-moves` moves of a random SGF game) with colours swapped. Without `--openings`, two deterministic engines replay the same two games; the summary warns about duplicates. The engine's `--randomize-moves N` adds variety as well.
+- A game ends on resignation, two passes, or `--max-moves`. It is scored by the `--referee` engine (GnuGo removes dead stones); without one, the board's naive count is used, which treats every stone as alive.
+- An illegal move or a failed `genmove` forfeits the game. A game an engine breaks in any other way is void and left out of the Elo.
+- The Elo is A minus B with a 95% confidence interval. Expect roughly ±70 Elo after 100 games near an even score, so small changes need a few hundred games.
+- `--resign-threshold 0.05` on LucidTree engines shortens lost games a lot. Use `--threads 1` when running several games in parallel.
+
 ## Tests
 
 This project contains some tests that you can run while developing to make sure everything works as expected.
