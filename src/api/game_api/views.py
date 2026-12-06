@@ -27,12 +27,16 @@ class HealthView(APIView):
     permission_classes: list[Any] = []
 
     def get(self, request: Request) -> Response:
+        # Report the model too: a server that cannot load its checkpoint
+        # answers every analysis request with a 500, so it is not healthy.
+        if services.model_available():
+            return Response(
+                {"status": "ok", "service": "lucidtree-api", "model": "ok"},
+                status=status.HTTP_200_OK,
+            )
         return Response(
-            {
-                "status": "ok",
-                "service": "lucidtree-api",
-            },
-            status=status.HTTP_200_OK,
+            {"status": "degraded", "service": "lucidtree-api", "model": "unavailable"},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
 

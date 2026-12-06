@@ -194,10 +194,30 @@ def api_client() -> APIClient:
 
 
 class TestHealthView:
-    def test_health_returns_200(self, api_client: APIClient) -> None:
+    @patch("api.game_api.services.load_model")
+    def test_health_returns_200(self, _load: Any, api_client: APIClient) -> None:
         response = api_client.get("/api/health/")
         assert response.status_code == 200
         assert response.data["status"] == "ok"
+        assert response.data["model"] == "ok"
+
+    @patch(
+        "api.game_api.services.load_model",
+        side_effect=FileNotFoundError("Model file not found: 'latest.pt'"),
+    )
+    def test_health_reports_missing_model(
+        self, _load: Any, api_client: APIClient
+    ) -> None:
+        response = api_client.get("/api/health/")
+        assert response.status_code == 503
+        assert response.data["status"] == "degraded"
+        assert response.data["model"] == "unavailable"
+
+    @patch("api.game_api.services.load_model", side_effect=RuntimeError("bad zip"))
+    def test_health_reports_unloadable_model(
+        self, _load: Any, api_client: APIClient
+    ) -> None:
+        assert api_client.get("/api/health/").status_code == 503
 
 
 class TestAnalyzeView:
@@ -348,6 +368,7 @@ class TestRateLimiting:
             ]
         assert codes == [200, 200, 429]
 
-    def test_health_not_throttled(self, api_client: APIClient) -> None:
+    @patch("api.game_api.services.load_model")
+    def test_health_not_throttled(self, _load: Any, api_client: APIClient) -> None:
         for _ in range(40):
             assert api_client.get("/api/health/").status_code == 200

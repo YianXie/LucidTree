@@ -36,7 +36,8 @@ make ci-local
 uv run python -m api.manage makemigrations
 uv run python -m api.manage migrate
 
-# Download the pretrained checkpoint into models/ (models/ is gitignored)
+# Download the pretrained checkpoint into models/ (models/ is gitignored).
+# Validates the file and exits non-zero on a bad download (fails the Render build).
 uv run python -m scripts.download_checkpoint
 
 # MCTS throughput benchmark (CPU, single-threaded)
@@ -113,6 +114,17 @@ preprocessed into ~300 `.npz` shards under `data/processed/{train,val,test}`), u
 cross-entropy on policy (with label smoothing) + MSE on value, with AMP autocast/GradScaler
 enabled on CUDA.
 
+**GPU training.** On Linux, `pyproject.toml` pins torch to the CPU-only PyTorch index (the
+server and CI have no GPU). On a CUDA box, swap in a CUDA wheel after syncing and keep `uv run`
+from syncing it back: `uv pip install --reinstall "torch==<locked version>" --index-url
+https://download.pytorch.org/whl/<cuXXX>` (pick the CUDA tag for your driver from pytorch.org),
+then `uv run --no-sync python -m lucidtree.nn.train`.
+
+Train with `ShardBlockSampler` (in `datasets/precomputed_dataset.py`), not `shuffle=True`: the
+shards are compressed `.npz`, so every read decompresses a whole shard, and the dataset keeps
+only a few decompressed shards in memory. The sampler shuffles within blocks of shards so each
+shard is decompressed about once per epoch per worker.
+
 ### Search Algorithms (`lucidtree.mcts`, `lucidtree.minimax`)
 
 - **MCTS**: PUCT-based tree search. Each `Node` stores visit counts (N), accumulated values (W), and policy priors (P). The network provides priors and leaf evaluations.
@@ -146,7 +158,10 @@ MCTS specifics worth knowing before touching it:
 
 Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 
-- `GET /api/health/` — liveness check, returns `{"status": "ok", "service": "lucidtree-api"}`
+- `GET /api/health/` — health check: `{"status": "ok", "service": "lucidtree-api", "model": "ok"}`,
+  or HTTP 503 with `"status": "degraded", "model": "unavailable"` when `models/latest.pt`
+  is missing or does not load. `load_model` caches loaded models (keyed by file path, mtime,
+  size and device), so neither this nor the analysis endpoints reload the checkpoint per request.
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
   `constants.KOMI = 7.5`) and `rules` (`"japanese"`/`"chinese"`).
