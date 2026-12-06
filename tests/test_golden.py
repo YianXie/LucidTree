@@ -14,6 +14,12 @@ magnitudes is bit-identity in all but name.
 This test is slow by construction (20 positions x 2048 simulations). It is
 skipped when ``models/latest.pt`` is absent, e.g. in CI, since the checkpoint
 is gitignored.
+
+The golden master is platform-specific. Convolution output differs in the low
+bits between CPU/BLAS backends (e.g. macOS arm64 vs Linux x86), which shifts
+``root.W``/``root.P`` by ~1e-6 and can flip a near-tie in ``root.N``. Run it on
+the machine that generated ``golden.npz``; a failure elsewhere says nothing
+about the search.
 """
 
 from __future__ import annotations

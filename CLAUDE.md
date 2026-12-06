@@ -54,8 +54,10 @@ uv run python tests/golden/generate_golden.py
 **The MCTS search is under a behavior-preserving constraint.** `tests/test_golden.py`
 pins `root.N`/`root.W`/`root.P` for 20 fixed positions at `N=2048`; `root.N` must match
 *exactly*. Run it after any change under `mcts/`, `go/board.py` or `nn/features.py`. It
-takes ~90s and skips when `models/latest.pt` is absent. Do not regenerate `golden.npz` to
-make a failure go away — a failure means the search changed.
+takes ~90s and skips when `models/latest.pt` is absent. It is platform-specific (float32
+low bits differ across CPU/BLAS backends), so it is not run in CI: run it locally, on the
+machine that generated `golden.npz`. Do not regenerate `golden.npz` to
+make a failure go away — a failure on that machine means the search changed.
 
 There is no CLI or local GUI (the old `cli/` package and the pygame `interactive_board.py`
 were removed) — exercise the engine through the API or directly from Python.

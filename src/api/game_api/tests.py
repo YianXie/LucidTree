@@ -138,11 +138,12 @@ class TestParseMove:
 
 
 class TestAnalyzeService:
+    @patch("lucidtree.engine.analysis.load_model")
     @patch(
         "lucidtree.engine.analysis.pick_moves_mcts",
         return_value=([(3, 3)], []),
     )
-    def test_mcts_returns_gtp_move(self, _mock: Any) -> None:
+    def test_mcts_returns_gtp_move(self, _mock: Any, _load: Any) -> None:
         result = analyze(_valid_payload())
         assert "top_moves" in result
         assert result["algorithm"] == "mcts"
@@ -150,11 +151,14 @@ class TestAnalyzeService:
         assert result["top_moves"] and isinstance(result["top_moves"][0], dict)
         assert result["top_moves"][0]["move"] == "D4"
 
+    @patch("lucidtree.engine.analysis.load_model")
     @patch(
         "lucidtree.engine.analysis.pick_moves_mcts",
         return_value=([(3, 3)], []),
     )
-    def test_analysis_config_affects_mcts_call(self, mock_pick: Any) -> None:
+    def test_analysis_config_affects_mcts_call(
+        self, mock_pick: Any, _load: Any
+    ) -> None:
         analyze(_valid_payload())
 
         mock_pick.assert_called_once()
