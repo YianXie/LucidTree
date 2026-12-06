@@ -353,3 +353,70 @@ def test_train_v2_end_to_end(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit):
         train_main([*common, "--channels", "16", "--epochs", "1", "--resume"])
+
+
+def test_batched_getitems_matches_per_sample(tmp_path: Path) -> None:
+    from torch.utils.data import DataLoader
+
+    from lucidtree.nn.datasets.precomputed_dataset import identity_collate
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for i in range(8):
+        (raw / f"g{i}.sgf").write_bytes(sgf_bytes(moves=40 + i))
+    out = tmp_path / "out"
+    build(raw, out, shard_size=60, fractions=(1.0, 0.0, 0.0))
+    plain = PackedPolicyValueDataset(out / "train", shard_cache_size=2)
+    # Indices spanning several shards, out of order.
+    indices = [5, 130, 7, 61, 299, 0, 200]
+    x, y_p, y_v = plain.__getitems__(indices)
+    assert x.shape == (len(indices), V2_PLANES, BOARD_SIZE, BOARD_SIZE)
+    for row, index in enumerate(indices):
+        sx, sp, sv = plain[index]
+        assert torch.equal(x[row], sx)
+        assert int(y_p[row]) == int(sp) and float(y_v[row]) == float(sv)
+
+    augmented = PackedPolicyValueDataset(out / "train", augment=True)
+    ax, ap, _ = augmented.__getitems__(indices)
+    for row in range(len(indices)):
+        assert any(
+            np.array_equal(apply_symmetry(x[row].numpy(), k), ax[row].numpy())
+            and POLICY_PERMUTATIONS[k][int(y_p[row])] == int(ap[row])
+            for k in range(8)
+        )
+
+    loader = DataLoader(
+        augmented, batch_size=32, num_workers=2, collate_fn=identity_collate
+    )
+    batches = list(loader)
+    assert sum(b[0].shape[0] for b in batches) == len(augmented)
+    assert batches[0][0].dtype == torch.float32 and batches[0][1].dtype == torch.int64
+
+
+def test_train_one_epoch_logs_throughput(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from lucidtree.nn.train import train_one_epoch
+
+    model = ResNetPolicyValueNetwork(blocks=1, channels=8)
+    data = TensorDataset(
+        torch.zeros(8, V2_PLANES, BOARD_SIZE, BOARD_SIZE),
+        torch.zeros(8, dtype=torch.int64),
+        torch.zeros(8),
+    )
+    logger = logging.getLogger("throughput-test")
+    with caplog.at_level(logging.INFO, logger="throughput-test"):
+        train_one_epoch(
+            model,
+            DataLoader(data, batch_size=2),
+            torch.optim.SGD(model.parameters(), lr=0.01),
+            epoch=0,
+            logger=logger,
+            device=torch.device("cpu"),
+            log_every=2,
+        )
+    lines = [r.message for r in caplog.records if "samples/s" in r.message]
+    assert len(lines) == 2
+    assert "waiting for data" in lines[0] and "batch 2/4" in lines[0]

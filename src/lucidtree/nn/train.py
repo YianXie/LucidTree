@@ -15,6 +15,7 @@ import argparse
 import datetime
 import logging
 import math
+import os
 import random
 import time
 from pathlib import Path
@@ -34,6 +35,7 @@ from lucidtree.nn.datasets.precomputed_dataset import (
     NPZPolicyValueDataset,
     PackedPolicyValueDataset,
     ShardBlockSampler,
+    identity_collate,
 )
 from lucidtree.nn.evaluate import LABEL_SMOOTHING, LAMBDA_VALUE, evaluate
 from lucidtree.nn.model import (
@@ -78,6 +80,7 @@ def train_one_epoch(
     scaler: torch.amp.GradScaler | None = None,
     scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
     autocast_dtype: torch.dtype | None = None,
+    log_every: int = 200,
 ) -> float:
     """
     Train the model for one epoch
@@ -99,6 +102,8 @@ def train_one_epoch(
         autocast_dtype (torch.dtype | None, optional): mixed-precision dtype
             (float16 on CUDA, bfloat16 on MPS), or None for full float32.
             Defaults to float16 on CUDA, None elsewhere.
+        log_every (int, optional): log loss, throughput and the share of time
+            spent waiting for data every this many batches. Defaults to 200.
 
     Returns:
         float: the average loss over the batches processed
@@ -127,8 +132,17 @@ def train_one_epoch(
         len(loader),
         gradient_accumulation_steps,
     )
+    # Throughput accounting. "Waiting" is time blocked on the DataLoader; the
+    # rest is the training step itself (the finiteness check below syncs with
+    # the device every batch, so step time includes the GPU's work).
+    window_start = time.perf_counter()
+    step_end = window_start
+    window_wait = 0.0
+    window_samples = 0
     for idx, batch in enumerate(loader):
+        window_wait += time.perf_counter() - step_end
         x, y_policy, y_value = batch
+        window_samples += x.shape[0]
         x = x.to(device, non_blocking=True)
         y_policy = y_policy.to(device, non_blocking=True)
         y_value = y_value.to(device, non_blocking=True)
@@ -165,15 +179,21 @@ def train_one_epoch(
 
         total += float(loss.item()) * gradient_accumulation_steps
         processed += 1
+        step_end = time.perf_counter()
 
-        if idx % 1000 == 0:
+        if (idx + 1) % log_every == 0:
+            elapsed = step_end - window_start
             logger.info(
-                "Epoch %d | Batch %d | loss = %.4f | total_loss = %.4f",
+                "Epoch %d | batch %d/%d | loss %.4f | %.0f samples/s | "
+                "waiting for data %.0f%%",
                 epoch,
-                idx,
-                loss.item() * gradient_accumulation_steps,
-                total,
+                idx + 1,
+                len(loader),
+                total / processed,
+                window_samples / max(elapsed, 1e-9),
+                100.0 * window_wait / max(elapsed, 1e-9),
             )
+            window_start, window_wait, window_samples = step_end, 0.0, 0
 
     if pending_step:
         scaler.step(optim)
@@ -259,7 +279,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--workers",
         type=int,
         default=None,
-        help="DataLoader worker processes (default: 4 on a GPU, 0 on CPU)",
+        help="DataLoader worker processes (default: CPU cores - 2, at most 8, on a "
+        "GPU; 0 on CPU)",
     )
     parser.add_argument(
         "--data-fraction",
@@ -369,7 +390,10 @@ def main(argv: list[str] | None = None) -> None:
     train_device = _get_device(args.device)
     autocast_dtype = resolve_autocast(args.amp, train_device)
     on_gpu = train_device.type in ("cuda", "mps")
-    workers = args.workers if args.workers is not None else (4 if on_gpu else 0)
+    # On a GPU the loader workers only unpack and augment batches, which is
+    # cheap with PackedPolicyValueDataset.__getitems__; a few cores suffice.
+    default_workers = min(8, max(2, (os.cpu_count() or 4) - 2)) if on_gpu else 0
+    workers = args.workers if args.workers is not None else default_workers
 
     model = build_training_model(args).to(train_device)
     optimizer = torch.optim.AdamW(
@@ -402,6 +426,10 @@ def main(argv: list[str] | None = None) -> None:
             prefetch_factor=4 if workers > 0 else None,
             pin_memory=train_device.type == "cuda",
             persistent_workers=workers > 0,
+            # Packed datasets return whole batches from __getitems__.
+            collate_fn=identity_collate
+            if isinstance(dataset, PackedPolicyValueDataset)
+            else None,
         )
 
     # Shuffle within blocks of shards rather than globally: a global shuffle
