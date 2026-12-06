@@ -1,5 +1,6 @@
 # fmt: off
 
+import logging
 from typing import Any
 
 import torch
@@ -13,6 +14,8 @@ from lucidtree.go.player import Player
 from lucidtree.nn.agent import load_model
 
 # fmt: on
+
+logger = logging.getLogger(__name__)
 
 
 def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
@@ -92,3 +95,21 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
             model=model,
         )
     }
+
+
+def model_available() -> bool:
+    """
+    Check that the default checkpoint loads
+
+    Uses load_model's cache, so after the first successful call this only
+    stats the checkpoint file.
+
+    Returns:
+        bool: True if models/latest.pt exists and loads, False otherwise
+    """
+    try:
+        load_model()
+    except Exception as e:
+        logger.warning("Default model could not be loaded: %s", e)
+        return False
+    return True

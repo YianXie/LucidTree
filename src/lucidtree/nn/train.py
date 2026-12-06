@@ -12,7 +12,10 @@ from torch.utils.data import DataLoader
 from lucidtree.common.logging import setup_logger
 from lucidtree.common.paths import get_project_root
 from lucidtree.constants import BOARD_SIZE, INFINITY
-from lucidtree.nn.datasets.precomputed_dataset import NPZPolicyValueDataset
+from lucidtree.nn.datasets.precomputed_dataset import (
+    NPZPolicyValueDataset,
+    ShardBlockSampler,
+)
 from lucidtree.nn.evaluate import evaluate
 from lucidtree.nn.model import PolicyValueNetwork
 
@@ -213,7 +216,9 @@ if __name__ == "__main__":
     train_loader = DataLoader[Any](
         train_dataset,
         batch_size=batch_size,
-        shuffle=True,
+        # Shuffle within blocks of shards rather than globally: a global
+        # shuffle would decompress a whole shard for nearly every sample.
+        sampler=ShardBlockSampler(train_dataset, seed=epoch),
         num_workers=4 if use_cuda else 0,
         prefetch_factor=4 if use_cuda else None,
         pin_memory=pin_memory,

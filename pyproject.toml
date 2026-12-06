@@ -64,6 +64,18 @@ extra-paths = ["src"]
 include = ["src"]
 exclude = ["**/migrations"]
 
+[tool.uv.sources]
+# Linux resolves torch from the CPU-only index: the server (Render) and CI have
+# no GPU, and the default PyPI wheel drags in ~1-2 GB of CUDA libraries.
+# macOS/Windows wheels on PyPI are already CPU-only. For CUDA training on a
+# Linux GPU box, see "GPU training" in CLAUDE.md.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [dependency-groups]
 dev = [
     "django-stubs>=6.0.1",

@@ -1,6 +1,8 @@
 # fmt: off
 
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +22,27 @@ from lucidtree.nn.model import PolicyValueNetwork
 
 root = get_project_root()
 
+# Loaded checkpoints, keyed by (resolved path, mtime_ns, size, device). The key
+# includes the file's mtime and size so a replaced checkpoint is picked up
+# without a restart. Bounded because each distinct device/checkpoint keeps a
+# full model in memory.
+_MODEL_CACHE: OrderedDict[tuple[str, int, int, str], PolicyValueNetwork] = OrderedDict()
+_MODEL_CACHE_SIZE = 4
+_MODEL_CACHE_LOCK = threading.Lock()
+
+
+def clear_model_cache() -> None:
+    """Forget every model loaded through `load_model`."""
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE.clear()
+
 
 @torch.no_grad()
 def load_model(
     model: Path | str | None = None,
     device: torch.device | None = None,
+    *,
+    use_cache: bool = True,
 ) -> PolicyValueNetwork:
     """
     Load the Neural Network model
@@ -36,6 +54,11 @@ def load_model(
             If a Path, it is assumed to be the path to the model and is loaded from the given path.
         device (torch.device | None, optional): the device to load the model onto.
             If None, loads to CPU. Use CUDA when available for GPU inference.
+        use_cache (bool, optional): reuse a model already loaded from the same
+            unchanged file onto the same device. Defaults to True. The cached
+            model is shared between callers and kept in eval mode, so it must
+            only be used for inference; pass False to get a private copy
+            (e.g. to train or modify it).
 
     Raises:
         FileNotFoundError: if the model file does not exist
@@ -61,11 +84,31 @@ def load_model(
             torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
         )
 
+    if not use_cache:
+        return _load_checkpoint(path, device)
+
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, str(device))
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(key)
+        if cached is not None:
+            _MODEL_CACHE.move_to_end(key)
+            return cached
+
+        checkpoint_model = _load_checkpoint(path, device)
+        checkpoint_model.eval()
+        _MODEL_CACHE[key] = checkpoint_model
+        while len(_MODEL_CACHE) > _MODEL_CACHE_SIZE:
+            _MODEL_CACHE.popitem(last=False)
+        return checkpoint_model
+
+
+def _load_checkpoint(path: Path, device: torch.device) -> PolicyValueNetwork:
+    """Read a checkpoint file into a fresh PolicyValueNetwork on `device`."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     checkpoint_model = PolicyValueNetwork()
     checkpoint_model.load_state_dict(checkpoint["model_state_dict"])
-    checkpoint_model = checkpoint_model.to(device)
-    return checkpoint_model
+    return checkpoint_model.to(device)
 
 
 @torch.no_grad()
