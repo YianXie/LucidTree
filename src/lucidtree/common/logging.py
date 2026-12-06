@@ -25,6 +25,9 @@ def setup_logger(
 
     logger = logging.getLogger(name)
     logger.setLevel(level)
+    if getattr(logger, "_lucidtree_configured", False):
+        # Already set up: adding handlers again would duplicate every line.
+        return logger
 
     formatter = logging.Formatter(
         fmt="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -39,5 +42,6 @@ def setup_logger(
 
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
+    setattr(logger, "_lucidtree_configured", True)  # noqa: B010
 
     return logger

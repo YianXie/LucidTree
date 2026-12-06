@@ -211,9 +211,9 @@ class Board:
 
         move_info = self._move_history[index]
 
-        # Check if the move is a pass
+        # Check if the move is a pass (keeping the passer's color)
         if move_info["type"] == "pass":
-            return Move(passed=True)
+            return Move(color=move_info["color"], passed=True)
 
         row, col = move_info["position"]
         return Move(row, col, move_info["color"])
@@ -240,12 +240,36 @@ class Board:
         moves: list[Move] = []
         for move in self._move_history:
             if move["type"] == "pass":
-                moves.append(Move(passed=True))
+                moves.append(Move(color=move["color"], passed=True))
             else:
                 row, col = move["position"]
                 moves.append(Move(row, col, move["color"]))
 
         return moves
+
+    def place_setup_stone(self, position: tuple[int, int], color: int) -> None:
+        """
+        Put a stone on the board without playing a move (SGF AB/AW setup,
+        e.g. handicap stones)
+
+        The stone is not recorded in the move history, does not capture, and
+        does not change whose turn it is.
+
+        Args:
+            position (tuple[int, int]): where to put the stone
+            color (int): BLACK_COLOR or WHITE_COLOR
+
+        Raises:
+            InvalidCoordinateError: if the position is invalid
+            InvalidColorError: if the color is not black or white
+            IllegalMoveError: if the point is already occupied
+        """
+        if color not in (BLACK_COLOR, WHITE_COLOR):
+            raise InvalidColorError(f"Invalid color: {color}")
+        point = self.get_move_at_position(position)
+        if not point.is_empty():
+            raise IllegalMoveError(f"Position already occupied: {position}")
+        point.set_color(color)
 
     def get_move_at_position(self, position: tuple[int, int]) -> Move:
         """

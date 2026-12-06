@@ -43,6 +43,21 @@ def parse_sgf_game(sgf_game: sgf.Sgf_game) -> Game:
         black_player if winner == "b" else white_player if winner == "w" else None,
     )
 
+    # Setup stones (AB/AW) in the root node: handicap and similar. They are
+    # part of the starting position, not moves.
+    root_black, root_white, _ = sgf_game.get_root().get_setup_stones()
+    for pos in sorted(root_black):
+        game.board.place_setup_stone(pos, BLACK_COLOR)
+        game.setup.append((pos, BLACK_COLOR))
+    for pos in sorted(root_white):
+        game.board.place_setup_stone(pos, WHITE_COLOR)
+        game.setup.append((pos, WHITE_COLOR))
+
+    for node in game_sequence[1:]:
+        if node.has_setup_stones():
+            # Mid-game setup can't be represented as a move sequence.
+            raise ValueError("Setup stones after the root node are not supported")
+
     for node in game_sequence:
         color, pos = node.get_move()
         if color is None:

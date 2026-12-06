@@ -5,10 +5,20 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+# Loss weights shared with train.py, so validation measures the objective
+# that training minimizes (and best-checkpoint selection follows it).
+LAMBDA_VALUE = 0.5
+LABEL_SMOOTHING = 0.05
+
 
 @torch.no_grad()
 def evaluate(
-    model: nn.Module, loader: DataLoader[Any], device: torch.device
+    model: nn.Module,
+    loader: DataLoader[Any],
+    device: torch.device,
+    *,
+    lambda_value: float = LAMBDA_VALUE,
+    label_smoothing: float = LABEL_SMOOTHING,
 ) -> tuple[float, float, float]:
     """
     Evaluate the output policy against the validate set
@@ -17,6 +27,8 @@ def evaluate(
         model (nn.Module): the agent model
         loader (DataLoader[Any]): the DataLoader
         device (torch.device): the device type (e.g., "cpu")
+        lambda_value (float, optional): weight of the value loss. Defaults to LAMBDA_VALUE.
+        label_smoothing (float, optional): policy label smoothing. Defaults to LABEL_SMOOTHING.
 
     Returns:
         tuple[float, float, float]: the average loss, top 1 pick accuracy, and top 5 pick accuracy
@@ -40,9 +52,13 @@ def evaluate(
         y_value = y_value.view(-1)
         value = value.view(-1)
 
-        policy_loss = F.cross_entropy(policy_logits, y_policy)
+        policy_loss = F.cross_entropy(
+            policy_logits, y_policy, label_smoothing=label_smoothing
+        )
         value_loss = F.mse_loss(value, y_value)
-        total_loss += (policy_loss.item() + value_loss.item()) * x.size(0)
+        total_loss += (policy_loss.item() + lambda_value * value_loss.item()) * x.size(
+            0
+        )
 
         top1_prediction = probs.argmax(dim=1)  # (B,)
         _, top5_indices = probs.topk(k=5, dim=1)  # (B, 5)

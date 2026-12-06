@@ -50,7 +50,11 @@ class NPZPolicyValueDataset(Dataset[Any]):
     """
 
     def __init__(
-        self, path: Path, percentage: float = 1.0, shard_cache_size: int = 4
+        self,
+        path: Path,
+        percentage: float = 1.0,
+        shard_cache_size: int = 4,
+        seed: int | None = 0,
     ) -> None:
         """
         Initialize a dataset from a given directory containing `.npz` files
@@ -60,6 +64,9 @@ class NPZPolicyValueDataset(Dataset[Any]):
             percentage (float, optional): what percent of NPZ datasets should be loaded. Defaults to 1.0.
             shard_cache_size (int, optional): how many decompressed shards to keep
                 in memory (per DataLoader worker). Defaults to 4.
+            seed (int | None, optional): seed for shuffling the shard list (which
+                decides the subset kept when percentage < 1). Defaults to 0;
+                None uses fresh randomness.
 
         Raises:
             ValueError: if percentage is not between 0.0 and 1.0
@@ -75,7 +82,7 @@ class NPZPolicyValueDataset(Dataset[Any]):
         if not shard_paths:
             raise FileNotFoundError(f"No .npz shards found in {path}")
 
-        random.shuffle(shard_paths)
+        random.Random(seed).shuffle(shard_paths)
         max_shards = max(1, int(len(shard_paths) * percentage))
         self.shard_paths = shard_paths[:max_shards]
 
