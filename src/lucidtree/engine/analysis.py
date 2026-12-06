@@ -3,7 +3,7 @@
 import random
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any, cast
 
@@ -33,7 +33,7 @@ _SEED_LOCK = threading.Lock()
 
 
 @contextmanager
-def _seeded_rngs(seed: int) -> Iterator[None]:
+def _seeded_rngs(seed: int) -> Generator[None]:
     """
     Seed Python, NumPy and torch for the duration of the block, then put
     their previous states back, so a request's seed does not leak into the

@@ -1,11 +1,16 @@
 from typing import Any
 
+import torch
 from django.conf import settings
 from rest_framework import serializers
+
+from lucidtree.nn.agent import MODEL_NAME_PATTERN
 
 ALGO_CHOICES = ("minimax", "nn", "mcts")
 PLAYER_CHOICES = ("B", "W")
 RULE_CHOICES = ("japanese", "chinese")
+SELECT_BY_CHOICES = ("visit_count", "value")
+DEVICE_CHOICES = ("cpu", "cuda")
 
 
 class AnalyzeRequestSerializer(serializers.Serializer):
@@ -65,15 +70,18 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         limits = settings.LUCIDTREE_LIMITS
         _check_int(value, "num_simulations", 1, limits["MAX_NUM_SIMULATIONS"])
         _check_int(value, "depth", 1, limits["MAX_MINIMAX_DEPTH"])
-        max_time_ms = value.get("max_time_ms")
-        if max_time_ms is not None and (
-            isinstance(max_time_ms, bool)
-            or not isinstance(max_time_ms, (int, float))
-            or max_time_ms < 0
-        ):
-            raise serializers.ValidationError(
-                "max_time_ms must be a non-negative number."
-            )
+        _check_number(value, "max_time_ms", low=0)
+        _check_number(value, "c_puct", low=0, low_inclusive=False)
+        _check_number(value, "dirichlet_alpha", low=0)
+        _check_number(value, "dirichlet_epsilon", low=0, high=1)
+        _check_number(value, "value_weight")
+        _check_number(value, "policy_weight")
+        _check_number(value, "temperature", low=0)
+        _check_choice(value, "select_by", SELECT_BY_CHOICES)
+        use_alpha_beta = value.get("use_alpha_beta")
+        if use_alpha_beta is not None and not isinstance(use_alpha_beta, bool):
+            raise serializers.ValidationError("use_alpha_beta must be true or false.")
+        _check_model_name(value)
         return value
 
     def validate_output(self, value: dict[str, Any]) -> dict[str, Any]:
@@ -88,6 +96,45 @@ def _check_moves_length(moves: list[Any]) -> None:
     if len(moves) > max_moves:
         raise serializers.ValidationError(
             f"At most {max_moves} moves are allowed, got {len(moves)}."
+        )
+
+
+def _check_number(
+    data: dict[str, Any],
+    key: str,
+    *,
+    low: float | None = None,
+    high: float | None = None,
+    low_inclusive: bool = True,
+) -> None:
+    """Reject data[key] unless it is absent/None or a number within range."""
+    value = data.get(key)
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise serializers.ValidationError(f"{key} must be a number.")
+    if low is not None and (value < low or (not low_inclusive and value == low)):
+        bound = ">=" if low_inclusive else ">"
+        raise serializers.ValidationError(f"{key} must be {bound} {low}, got {value}.")
+    if high is not None and value > high:
+        raise serializers.ValidationError(f"{key} must be <= {high}, got {value}.")
+
+
+def _check_choice(data: dict[str, Any], key: str, choices: tuple[str, ...]) -> None:
+    value = data.get(key)
+    if value is not None and value not in choices:
+        raise serializers.ValidationError(
+            f"{key} must be one of {', '.join(choices)}, got {value!r}."
+        )
+
+
+def _check_model_name(data: dict[str, Any]) -> None:
+    value = data.get("model")
+    if value is None:
+        return
+    if not isinstance(value, str) or not MODEL_NAME_PATTERN.fullmatch(value):
+        raise serializers.ValidationError(
+            "model must be a checkpoint name (letters, digits, '_', '-', '.')."
         )
 
 
@@ -121,6 +168,13 @@ class WinrateRequestSerializer(serializers.Serializer):
 
     def validate_moves(self, value: list[list[str]]) -> list[list[str]]:
         _check_moves_length(value)
+        return value
+
+    def validate_params(self, value: dict[str, Any]) -> dict[str, Any]:
+        _check_number(value, "temperature", low=0)
+        _check_choice(value, "device", DEVICE_CHOICES)
+        if value.get("device") == "cuda" and not torch.cuda.is_available():
+            raise serializers.ValidationError("device 'cuda' is not available.")
         return value
 
 

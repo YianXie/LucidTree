@@ -27,6 +27,16 @@ if ENVIRONMENT == "development":
 else:
     DEBUG = False
 
+    # HTTPS hardening for production. Render terminates TLS at its proxy and
+    # forwards the original scheme in X-Forwarded-Proto.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "true") == "true"
+    # Platform health checks may call over plain HTTP; don't redirect them.
+    SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
+    SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "31536000"))
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 ALLOWED_HOSTS: list[str] = [
     "localhost",
     "127.0.0.1",
@@ -38,7 +48,6 @@ ALLOWED_HOSTS: list[str] = [
 # Application definition
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
