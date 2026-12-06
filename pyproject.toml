@@ -1,7 +1,7 @@
 [project]
 name = "lucidtree"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "beautifulsoup4>=4.14.3",
     "django==6.0.8",
@@ -57,7 +57,7 @@ ignore = ["S311"]
 "src/api/**/tests.py" = ["S101"]
 
 [tool.ty.environment]
-python-version = "3.12"
+python-version = "3.14"
 extra-paths = ["src"]
 
 [tool.ty.src]
