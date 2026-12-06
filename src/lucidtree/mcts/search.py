@@ -83,6 +83,14 @@ class MCTS:
 
         if to_play.opponent is None or to_play.opponent.opponent is None:
             raise RuntimeError("Player argument missing `opponent` attribute")
+        # The network evaluates for board.current_player and the backup treats
+        # that value as to_play's. If the two disagree every value in the tree
+        # has the wrong sign, so refuse rather than search silently wrong.
+        if to_play.get_color() != board.get_current_player().get_color():
+            raise ValueError(
+                "to_play does not match the board's side to move; "
+                "call board.set_current_player(to_play.get_color()) first"
+            )
 
         # Scoped to this search: discarded on return, so it can neither grow
         # without bound nor leak evaluations between positions.

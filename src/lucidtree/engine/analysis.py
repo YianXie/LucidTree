@@ -31,27 +31,46 @@ def _prediction_graphs(
     top_moves: list[tuple[int, int]],
     length: int,
     pick_next: Callable[[Player], tuple[int, int]],
-) -> list[list[tuple[int, int]]]:
+    *,
+    deadline: float | None = None,
+) -> tuple[list[list[tuple[int, int]]], bool]:
     """
     For each top move, play it and then `length` follow-up moves chosen by
     `pick_next(player_to_move)`, recording the follow-ups. The board is
     restored afterwards.
+
+    A graph stops early when the game ends (two passes in a row), or when
+    `deadline` (a `time.perf_counter()` value) has passed.
+
+    Returns:
+        tuple[list[list[tuple[int, int]]], bool]: the graphs, and whether any
+            graph was cut short by the deadline
     """
     graphs: list[list[tuple[int, int]]] = []
+    truncated = False
     original_player = board.get_current_player()
     for move in top_moves:
         graph: list[tuple[int, int]] = []
         next_best_move = move
         current_player = original_player
+        played = 0
         for _ in range(length):
+            if board.is_terminate():
+                break
             board.place_move(next_best_move, current_player.get_color())
+            played += 1
             current_player = cast(Player, current_player.opponent)
+            if board.is_terminate():
+                break
+            if deadline is not None and time.perf_counter() >= deadline:
+                truncated = True
+                break
             next_best_move = pick_next(current_player)
             graph.append(next_best_move)
-        for _ in range(length):
+        for _ in range(played):
             board.undo()
         graphs.append(graph)
-    return graphs
+    return graphs, truncated
 
 
 def analyze_position(
@@ -62,6 +81,8 @@ def analyze_position(
     to_play: Player,
     params: dict[str, Any],
     output: dict[str, Any],
+    *,
+    time_budget_ms: float | None = None,
 ) -> dict[str, Any]:
     """
     Analyze a position
@@ -74,6 +95,10 @@ def analyze_position(
         to_play (Player): the player to play
         params (dict[str, Any]): the parameters for the algorithm
         output (dict[str, Any]): the output for the algorithm
+        time_budget_ms (float | None, optional): a wall-clock budget for the
+            whole analysis, prediction graphs included. Every search is given
+            at most the time that remains, and prediction graphs stop early
+            once it runs out. None means no overall budget.
 
     Raises:
         ValueError: if algo is 'mcts' or 'nn' and board.size != 19
@@ -94,6 +119,8 @@ def analyze_position(
                 "use a positive value for a time limit, or 0 / omit for no limit."
             )
     use_time_limit = max_time_ms is not None and max_time_ms > 0
+    if time_budget_ms is not None and time_budget_ms <= 0:
+        raise BadRequestError("time_budget_ms must be positive when provided.")
 
     seed = params.get("seed", None)
     if seed is not None and seed != "":
@@ -132,7 +159,25 @@ def analyze_position(
     ):
         raise BadRequestError("One or more player attributes in the board are None.")
 
+    # The network reads the side to move from the board, while the searches
+    # take it from `to_play`. Make them agree, so a request whose move list
+    # does not alternate (or that passes the turn explicitly) is analyzed for
+    # the side it names instead of with a flipped value.
+    board.set_current_player(to_play.get_color())
+
     start = time.perf_counter()
+    deadline = start + time_budget_ms / 1000.0 if time_budget_ms is not None else None
+
+    def search_time_limit() -> float | None:
+        """The max_time_ms for the next search: the request's own limit,
+        capped by whatever remains of the overall budget."""
+        if deadline is None:
+            return max_time_ms if use_time_limit else None
+        remaining_ms = max(1.0, (deadline - time.perf_counter()) * 1000.0)
+        if use_time_limit:
+            return min(float(cast(float, max_time_ms)), remaining_ms)
+        return remaining_ms
+
     model: PolicyValueNetwork | None = None
     policy_device: torch.device | None = None
     include_visits = False  # only MCTS produces visit counts
@@ -171,8 +216,9 @@ def analyze_position(
                 "include_top_moves": include_top_moves,
                 "include_visits": include_visits,
             }
-            if use_time_limit:
-                mcts_kw["max_time_ms"] = max_time_ms
+            limit = search_time_limit()
+            if limit is not None:
+                mcts_kw["max_time_ms"] = limit
             top_moves, visits = pick_moves_mcts(board, to_play, **mcts_kw)
 
             stats = {
@@ -192,14 +238,23 @@ def analyze_position(
 
             if include_prediction_graphs:
                 mcts_kw_single: dict[str, Any] = {**mcts_kw, "include_top_moves": 1}
-                stats["prediction_graphs"] = _prediction_graphs(
+
+                def pick_next_mcts(player: Player) -> tuple[int, int]:
+                    kw = dict(mcts_kw_single)
+                    limit = search_time_limit()
+                    if limit is not None:
+                        kw["max_time_ms"] = limit
+                    return pick_moves_mcts(board, player, **kw)[0][0]
+
+                graphs, truncated = _prediction_graphs(
                     board,
                     top_moves,
                     cast(int, prediction_graph_lengths),
-                    lambda player: (
-                        pick_moves_mcts(board, player, **mcts_kw_single)[0][0]
-                    ),
+                    pick_next_mcts,
+                    deadline=deadline,
                 )
+                stats["prediction_graphs"] = graphs
+                stats["prediction_graphs_truncated"] = truncated
 
         case "nn":
             model_name = params.get("model", "latest")
@@ -230,14 +285,17 @@ def analyze_position(
 
             if include_prediction_graphs:
                 nn_kw_single = {**nn_kw, "include_top_moves": 1}
-                stats["prediction_graphs"] = _prediction_graphs(
+                graphs, truncated = _prediction_graphs(
                     board,
                     top_moves,
                     cast(int, prediction_graph_lengths),
                     lambda _player: pick_moves_nn(
                         model=checkpoint_model, board=board, **nn_kw_single
                     )[0],
+                    deadline=deadline,
                 )
+                stats["prediction_graphs"] = graphs
+                stats["prediction_graphs_truncated"] = truncated
 
         case "minimax":
             depth = params.get("depth", 3)
@@ -252,8 +310,9 @@ def analyze_position(
                 "stats_out": minimax_stats,
                 "include_top_moves": include_top_moves,
             }
-            if use_time_limit:
-                mm_kw["max_time_ms"] = max_time_ms
+            limit = search_time_limit()
+            if limit is not None:
+                mm_kw["max_time_ms"] = limit
 
             top_moves = pick_moves_minimax(board, to_play, **mm_kw)
 
@@ -269,12 +328,23 @@ def analyze_position(
 
             if include_prediction_graphs:
                 mm_kw_single = {**mm_kw, "include_top_moves": 1, "stats_out": None}
-                stats["prediction_graphs"] = _prediction_graphs(
+
+                def pick_next_minimax(player: Player) -> tuple[int, int]:
+                    kw = dict(mm_kw_single)
+                    limit = search_time_limit()
+                    if limit is not None:
+                        kw["max_time_ms"] = limit
+                    return pick_moves_minimax(board, player, **kw)[0]
+
+                graphs, truncated = _prediction_graphs(
                     board,
                     top_moves,
                     cast(int, prediction_graph_lengths),
-                    lambda player: pick_moves_minimax(board, player, **mm_kw_single)[0],
+                    pick_next_minimax,
+                    deadline=deadline,
                 )
+                stats["prediction_graphs"] = graphs
+                stats["prediction_graphs_truncated"] = truncated
 
         case _:
             raise BadRequestError(f"Invalid algorithm {algo}")

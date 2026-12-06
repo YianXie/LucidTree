@@ -151,3 +151,41 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 CORS_ALLOW_CREDENTIALS = True
+
+
+# Request limits for the public, unauthenticated analysis API.
+# Each can be overridden with an environment variable of the same name.
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    return int(value) if value else default
+
+
+LUCIDTREE_LIMITS = {
+    # Upper bound on params.num_simulations for MCTS.
+    "MAX_NUM_SIMULATIONS": _env_int("LUCIDTREE_MAX_NUM_SIMULATIONS", 5000),
+    # Upper bound on params.depth for minimax.
+    "MAX_MINIMAX_DEPTH": _env_int("LUCIDTREE_MAX_MINIMAX_DEPTH", 3),
+    # Upper bound on output.include_top_moves.
+    "MAX_TOP_MOVES": _env_int("LUCIDTREE_MAX_TOP_MOVES", 20),
+    # Upper bound on the length of the moves list (/analyze and /winrate).
+    "MAX_MOVES": _env_int("LUCIDTREE_MAX_MOVES", 1000),
+    # Wall-clock budget for one /analyze request, prediction graphs included.
+    # Keep it below the gunicorn worker timeout (30 s by default).
+    "REQUEST_TIME_BUDGET_MS": _env_int("LUCIDTREE_REQUEST_TIME_BUDGET_MS", 20_000),
+}
+
+
+# Rate limiting (per client IP) for the expensive endpoints.
+
+REST_FRAMEWORK = {
+    "DEFAULT_THROTTLE_RATES": {
+        "analyze": os.environ.get("LUCIDTREE_ANALYZE_RATE", "30/min"),
+        "winrate": os.environ.get("LUCIDTREE_WINRATE_RATE", "30/min"),
+    },
+    # Number of reverse proxies in front of the app; DRF then takes the client
+    # IP from that position in X-Forwarded-For instead of trusting the whole
+    # (client-controlled) header. Set it to match the hosting setup.
+    "NUM_PROXIES": _env_int("LUCIDTREE_NUM_PROXIES", 1),
+}

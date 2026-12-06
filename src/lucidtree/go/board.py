@@ -30,9 +30,9 @@ class Board:
     A class representing a Go board
 
     Colors:
-        -1: Black
+        1: Black
         0: Empty
-        1: White
+        -1: White
     """
 
     def __init__(
@@ -69,6 +69,36 @@ class Board:
             Player: the player that is currently playing
         """
         return self.current_player
+
+    def _player_for(self, color: int) -> Player:
+        """
+        Get the player who plays the given color
+
+        Args:
+            color (int): BLACK_COLOR or WHITE_COLOR
+
+        Returns:
+            Player: the black player for BLACK_COLOR, otherwise the white player
+        """
+        return self.black_player if color == BLACK_COLOR else self.white_player
+
+    def set_current_player(self, color: int) -> None:
+        """
+        Set whose turn it is, independently of the move history
+
+        Used when the caller states the side to move explicitly (e.g. an API
+        request's `to_play`) and it differs from what strict alternation
+        would give, such as after consecutive moves of the same color.
+
+        Args:
+            color (int): BLACK_COLOR or WHITE_COLOR
+
+        Raises:
+            InvalidColorError: if the color is not black or white
+        """
+        if color not in (BLACK_COLOR, WHITE_COLOR):
+            raise InvalidColorError(f"Invalid color: {color}")
+        self.current_player = self._player_for(color)
 
     def get_black_player(self) -> Player:
         """
@@ -228,9 +258,13 @@ class Board:
             Move: the move at the given position
 
         Raises:
-            InvalidCoordinateError: if the position is invalid
+            InvalidCoordinateError: if the position is invalid or is the pass position
         """
-        if not Rules.row_col_is_valid(position[0], position[1], self.size):
+        # PASS_MOVE_POSITION passes row_col_is_valid, but (-1, -1) would index
+        # the last row and column, so it must never reach the grid lookup.
+        if position == PASS_MOVE_POSITION or not Rules.row_col_is_valid(
+            position[0], position[1], self.size
+        ):
             raise InvalidCoordinateError(f"Invalid position: {position}")
 
         return self.state[position[0]][position[1]]
@@ -452,12 +486,8 @@ class Board:
         # Restore game termination state
         self._is_terminate = previous_is_terminate
 
-        # Switch back to the previous player
-        self.current_player = (
-            self.black_player
-            if self.current_player is self.white_player
-            else self.white_player
-        )
+        # The player who made the undone move is to play again
+        self.current_player = self._player_for(color)
 
     def move_is_valid(self, move: Move) -> bool:
         """
@@ -506,6 +536,13 @@ class Board:
         """
         Place a move on the board
 
+        The turn passes to the opponent of `color`, and captures are credited
+        to the player of `color`. For a normal alternating game this is the
+        same as switching `current_player`; it differs only when the same
+        color moves twice in a row.
+
+        `PASS_MOVE_POSITION` is played as a pass by `color`.
+
         Args:
             position (tuple): the position of the move
             color (int): the color of the move
@@ -519,8 +556,16 @@ class Board:
         """
         if not Rules.row_col_is_valid(position[0], position[1], self.size):
             raise InvalidCoordinateError(f"Invalid position: {position}")
-        if not Rules.color_is_valid(color):
+        if color not in (BLACK_COLOR, WHITE_COLOR):
             raise InvalidColorError(f"Invalid color: {color}")
+        if position == PASS_MOVE_POSITION:
+            # (-1, -1) would otherwise index state[-1][-1] and place a stone
+            # on the top-right corner point.
+            if self._is_terminate:
+                raise GameOverError("Game is already over!")
+            self.current_player = self._player_for(color)
+            self.pass_move()
+            return
         if not self.get_move_at_position(position).is_empty():
             raise IllegalMoveError(f"Position already occupied: {position}")
         if self._is_terminate:
@@ -534,6 +579,7 @@ class Board:
             raise IllegalMoveError(f"Move is illegal: {move}")
 
         # Calculate captures
+        mover = self._player_for(color)
         captures: list[Move] = self.check_captures(move)
         # Store capture positions and colors as tuples instead of deep copying Move objects
         capture_info: list[tuple[tuple[int, int], int]] = [
@@ -552,12 +598,12 @@ class Board:
                 "previous_ko": self._ko_positions,
                 "previous_consecutive_passes": self._consecutive_passes,
                 "previous_is_terminate": self._is_terminate,
-                "previous_capture_count": self.current_player.get_capture_count(),
+                "previous_capture_count": mover.get_capture_count(),
             }
         )
 
         # Increase the capture count after saving it to the history
-        self.current_player.increase_capture_count(len(captures))
+        mover.increase_capture_count(len(captures))
 
         # Clear the previous Ko
         self._ko_positions = None
@@ -570,11 +616,9 @@ class Board:
         ):
             self._ko_positions = captures[0].get_position()
 
-        # Switch the player
+        # The opponent of whoever just moved is to play
         self.current_player = (
-            self.black_player
-            if self.current_player is self.white_player
-            else self.white_player
+            self.white_player if mover is self.black_player else self.black_player
         )
 
         # Reset the consecutive passes counter
