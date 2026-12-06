@@ -1,9 +1,11 @@
 import datetime
 import logging
+import random
 import time
 from typing import Any
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -16,7 +18,7 @@ from lucidtree.nn.datasets.precomputed_dataset import (
     NPZPolicyValueDataset,
     ShardBlockSampler,
 )
-from lucidtree.nn.evaluate import evaluate
+from lucidtree.nn.evaluate import LABEL_SMOOTHING, LAMBDA_VALUE, evaluate
 from lucidtree.nn.model import PolicyValueNetwork
 
 
@@ -27,6 +29,10 @@ def _get_device() -> torch.device:
     if torch.cuda.is_available():
         return torch.device("cuda")
     return torch.device("cpu")
+
+
+class NonFiniteLossError(FloatingPointError):
+    """Training produced a NaN or inf loss."""
 
 
 device = _get_device()
@@ -41,8 +47,8 @@ def train_one_epoch(
     epoch: int,
     logger: logging.Logger,
     device: torch.device = device,
-    lambda_value: float = 0.5,
-    label_smoothing: float = 0.05,
+    lambda_value: float = LAMBDA_VALUE,
+    label_smoothing: float = LABEL_SMOOTHING,
     gradient_accumulation_steps: int = 1,
 ) -> float:
     """
@@ -61,12 +67,17 @@ def train_one_epoch(
             Use > 1 to reduce peak GPU memory (smaller effective batch per step). Defaults to 1.
 
     Returns:
-        float: the average loss
+        float: the average loss over the batches processed
+
+    Raises:
+        NonFiniteLossError: if the loss or the policy logits become NaN/inf.
+            The offending batch is not back-propagated.
     """
     model.train()
     total = 0.0
     optim.zero_grad(set_to_none=True)
     pending_step = False
+    processed = 0
 
     logger.info(
         "Epoch %d started. Total batches: %d (grad accum steps: %d).",
@@ -92,13 +103,10 @@ def train_one_epoch(
                 policy_loss + lambda_value * value_loss
             ) / gradient_accumulation_steps
 
-        if torch.isnan(loss):
-            logger.error("NaN loss detected at epoch %d", epoch)
-            break
-
-        if torch.any(torch.isnan(policy_logits)):
-            logger.error("NaN in policy logits at epoch %d", epoch)
-            break
+        # isfinite catches inf as well as NaN (fp16 autocast overflows to inf).
+        if not torch.isfinite(loss) or not torch.isfinite(policy_logits).all():
+            logger.error("Non-finite loss or logits at epoch %d, batch %d", epoch, idx)
+            raise NonFiniteLossError(f"non-finite loss at epoch {epoch}, batch {idx}")
 
         scaler.scale(loss).backward()
         pending_step = True
@@ -110,6 +118,7 @@ def train_one_epoch(
             pending_step = False
 
         total += float(loss.item()) * gradient_accumulation_steps
+        processed += 1
 
         if idx % 1000 == 0:
             logger.info(
@@ -125,7 +134,7 @@ def train_one_epoch(
         scaler.update()
         optim.zero_grad(set_to_none=True)
 
-    return total / max(1, len(loader))
+    return total / max(1, processed)
 
 
 def save_best_model(state: dict[str, Any] | None) -> None:
@@ -144,6 +153,12 @@ if __name__ == "__main__":
     logger = setup_logger(name="training", log_file="training.log", level=logging.INFO)
 
     start_time = time.perf_counter()
+
+    # Reproducible runs (up to cuDNN's nondeterministic kernels).
+    SEED = 0
+    random.seed(SEED)
+    np.random.seed(SEED)
+    torch.manual_seed(SEED)
 
     torch.backends.cudnn.benchmark = True
     torch.set_float32_matmul_precision("high")
@@ -296,6 +311,11 @@ if __name__ == "__main__":
             epoch += 1
         except KeyboardInterrupt:
             logger.info("Training stopped by user at epoch %d", epoch)
+            break
+        except NonFiniteLossError:
+            # Weights may already be unstable; keep the best checkpoint saved
+            # so far rather than evaluating or saving this epoch.
+            logger.error("Training stopped at epoch %d: non-finite loss", epoch)
             break
 
     if best_state is not None:

@@ -151,12 +151,19 @@ New features include:
 
 Implemented a functional Django Rest Framework API in `/api` directory. It receives JSON input and send back a JSON output with the best move.
 
+Notes on the request:
+
+- Only 19×19 boards are supported; there is no board-size field.
+- `komi` and `rules` only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network's value does not depend on them: it was trained on professional games and has no komi input, so `nn` results and most of an MCTS search ignore komi.
+- `params.seed` makes a request reproducible without affecting other requests.
+- Limits (configurable with `LUCIDTREE_*` environment variables): `num_simulations` ≤ 5000, `depth` ≤ 3, `include_top_moves` ≤ 20, at most 1000 moves, a 20 s time budget per request, and 30 requests/min per IP on `/analyze/` and `/winrate/`.
+- Winrates are percentages for both colours: `{"black": …, "white": …}`.
+
 <details>
 <summary>Sample Request</summary>
 
 ```json
 {
-    "board_size": 9,
     "rules": "japanese",
     "komi": 6.5,
     "to_play": "B",
@@ -170,7 +177,7 @@ Implemented a functional Django Rest Framework API in `/api` directory. It recei
         "c_puct": 1.25,
         "max_time_ms": 1000,
         "temperature": 0.0,
-        "random_seed": 0,
+        "seed": 0,
         "select_by": "visit_count"
     },
     "output": {
@@ -193,31 +200,31 @@ Implemented a functional Django Rest Framework API in `/api` directory. It recei
         {
             "move": "Q3",
             "policy": 0.3518323600292206,
-            "winrate": 0.03272856026887894,
+            "winrate": {"black": 96.73, "white": 3.27},
             "visits": 56
         },
         {
             "move": "Q17",
             "policy": 0.15180940926074982,
-            "winrate": 0.027093904092907906,
+            "winrate": {"black": 97.29, "white": 2.71},
             "visits": 25
         },
         {
             "move": "R4",
             "policy": 0.13219143450260162,
-            "winrate": 0.01938430592417717,
+            "winrate": {"black": 98.06, "white": 1.94},
             "visits": 21
         },
         {
             "move": "R16",
             "policy": 0.12820260226726532,
-            "winrate": 0.01963173970580101,
+            "winrate": {"black": 98.04, "white": 1.96},
             "visits": 21
         },
         {
             "move": "Q4",
             "policy": 0.10890644043684006,
-            "winrate": 0.030727697536349297,
+            "winrate": {"black": 96.93, "white": 3.07},
             "visits": 16
         }
     ],
@@ -362,7 +369,7 @@ Implemented a functional Django Rest Framework API in `/api` directory. It recei
             0.00010086497059091926, 8.463990525342524e-5, 7.114755862858146e-5,
             7.367787475232035e-5, 7.574159826617688e-5, 7.79554175096564e-5
         ],
-        "winrate": 0.016697337850928307,
+        "winrate": {"black": 98.33, "white": 1.67},
         "elapsed_ms": 1066.44
     }
 }

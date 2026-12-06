@@ -128,7 +128,12 @@ shard is decompressed about once per epoch per worker.
 ### Search Algorithms (`lucidtree.mcts`, `lucidtree.minimax`)
 
 - **MCTS**: PUCT-based tree search. Each `Node` stores visit counts (N), accumulated values (W), and policy priors (P). The network provides priors and leaf evaluations.
-- **Minimax**: Shallow depth-limited alpha-beta pruning with heuristic evaluation.
+- **Minimax**: Shallow depth-limited alpha-beta pruning with heuristic evaluation. Under a
+  time limit it deepens iteratively; depth 1 always completes.
+- **Scoring** (`Board.calculate_score`) is a naive area/territory count with **no dead-stone
+  removal**: every stone counts as alive and mixed regions count for nobody. It is exact only
+  once dead stones have been captured. Changing it would change MCTS terminal values, i.e.
+  the search (golden master).
 - **NN-only**: Direct network inference with no search.
 
 MCTS specifics worth knowing before touching it:
@@ -165,11 +170,15 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
   `constants.KOMI = 7.5`) and `rules` (`"japanese"`/`"chinese"`).
-  Response: `top_moves`, `algorithm`, `stats`.
+  Response: `top_moves`, `algorithm`, `stats`. `komi`/`rules` only affect
+  `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
+  The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
+  a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name.
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 
-All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
+`/analyze/` and `/winrate/` are rate-limited per IP (DRF `ScopedRateThrottle`); there is no
+`/admin/`. All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
 Flow: `views.py` → `services.analyze()` / `services.winrate()` → builds a `Board` from the move
 list → runs the selected algorithm → serializes results. `BadRequestError` maps to HTTP 400;
 anything else is logged and returns HTTP 500.
@@ -182,7 +191,8 @@ driver or `DATABASE_URL` handling. Production serving uses gunicorn + whitenoise
 ### Board Coordinate System
 
 - **GTP notation** (external): `A1`–`T19` (column letter + row number from bottom, no `I`)
-- **Internal**: `(row, col)` tuples, 0-indexed from top-left
+- **Internal**: `(row, col)` tuples, 0-indexed from the **bottom-left**: row 0 is GTP row 1,
+  so `A1` is `(0, 0)` and `T19` is `(18, 18)`. This matches sgfmill's convention.
 - **Pass move**: `(-1, -1)` (`PASS_MOVE_POSITION`); pass index for the policy vector is `361` (`PASS_INDEX`)
 
 Conversions live in `src/lucidtree/go/coordinates.py` (`gtp_to_row_col`, `row_col_to_gtp`,

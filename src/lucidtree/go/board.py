@@ -211,9 +211,9 @@ class Board:
 
         move_info = self._move_history[index]
 
-        # Check if the move is a pass
+        # Check if the move is a pass (keeping the passer's color)
         if move_info["type"] == "pass":
-            return Move(passed=True)
+            return Move(color=move_info["color"], passed=True)
 
         row, col = move_info["position"]
         return Move(row, col, move_info["color"])
@@ -240,12 +240,36 @@ class Board:
         moves: list[Move] = []
         for move in self._move_history:
             if move["type"] == "pass":
-                moves.append(Move(passed=True))
+                moves.append(Move(color=move["color"], passed=True))
             else:
                 row, col = move["position"]
                 moves.append(Move(row, col, move["color"]))
 
         return moves
+
+    def place_setup_stone(self, position: tuple[int, int], color: int) -> None:
+        """
+        Put a stone on the board without playing a move (SGF AB/AW setup,
+        e.g. handicap stones)
+
+        The stone is not recorded in the move history, does not capture, and
+        does not change whose turn it is.
+
+        Args:
+            position (tuple[int, int]): where to put the stone
+            color (int): BLACK_COLOR or WHITE_COLOR
+
+        Raises:
+            InvalidCoordinateError: if the position is invalid
+            InvalidColorError: if the color is not black or white
+            IllegalMoveError: if the point is already occupied
+        """
+        if color not in (BLACK_COLOR, WHITE_COLOR):
+            raise InvalidColorError(f"Invalid color: {color}")
+        point = self.get_move_at_position(position)
+        if not point.is_empty():
+            raise IllegalMoveError(f"Position already occupied: {position}")
+        point.set_color(color)
 
     def get_move_at_position(self, position: tuple[int, int]) -> Move:
         """
@@ -632,9 +656,8 @@ class Board:
         if self._is_terminate:
             raise GameOverError("Game is already over!")
 
-        self._ko_positions = None
-
-        # Append to move history
+        # Append to move history (before clearing the ko point, so undo can
+        # restore it)
         self._move_history.append(
             {
                 "type": "pass",
@@ -647,6 +670,9 @@ class Board:
                 "previous_capture_count": None,
             }
         )
+
+        # A pass lifts the ko ban
+        self._ko_positions = None
 
         # Switches the current player
         self.current_player = (
@@ -665,6 +691,14 @@ class Board:
     ) -> tuple[float, float]:
         """
         Estimate the territories for black and white player
+
+        This is a naive count: every stone on the board is treated as alive
+        (there is no dead-stone removal), an empty region counts as territory
+        only if it touches stones of one color, and seki or contested regions
+        count for nobody. It is exact for finished positions where all dead
+        stones have been captured, and only a rough estimate otherwise. MCTS
+        uses it at terminal nodes and minimax at every leaf, so both inherit
+        that roughness.
 
         Args:
             komi (float, optional): the komi to apply for the white player. Defaults to KOMI.

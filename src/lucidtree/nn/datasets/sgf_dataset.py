@@ -2,6 +2,7 @@ import datetime
 import logging
 import random
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,101 +12,98 @@ from torch.utils.data import Dataset
 
 from lucidtree.common.logging import setup_logger
 from lucidtree.common.paths import get_project_root
-from lucidtree.constants import BLACK_COLOR, SHARD_SIZE, WHITE_COLOR
+from lucidtree.constants import BLACK_COLOR, PASS_MOVE_POSITION, SHARD_SIZE, WHITE_COLOR
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import row_col_to_index
 from lucidtree.go.game import Game
+from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 from lucidtree.nn.datasets.sgf_parser import parse_sgf_files
 from lucidtree.nn.features import encode_board
 from lucidtree.nn.split import split_game
 
-logger = setup_logger(name="dataset", log_file="dataset.log", level=logging.INFO)
+# Handlers (console + logs/dataset.log) are attached in __main__, so merely
+# importing this module doesn't create log files.
+logger = logging.getLogger("dataset")
 AMOUNT_TO_PARSE = None
 START_GAME = 0
 
 
-def transform_board(board: Board, amount: int = 2) -> list[Board]:
+# The 8 symmetries of the square board, as maps (row, col, n) -> (row, col).
+# Index 0 is the identity.
+SYMMETRIES: list[Callable[[int, int, int], tuple[int, int]]] = [
+    lambda r, c, n: (r, c),  # identity
+    lambda r, c, n: (c, n - r - 1),  # rotate 90 clockwise
+    lambda r, c, n: (n - c - 1, r),  # rotate 90 counterclockwise
+    lambda r, c, n: (n - r - 1, n - c - 1),  # rotate 180
+    lambda r, c, n: (n - r - 1, c),  # reflect across the horizontal axis
+    lambda r, c, n: (r, n - c - 1),  # reflect across the vertical axis
+    lambda r, c, n: (c, r),  # transpose (main diagonal)
+    lambda r, c, n: (n - c - 1, n - r - 1),  # anti-transpose (anti-diagonal)
+]
+
+Setup = list[tuple[tuple[int, int], int]]
+
+
+def _replay(
+    size: int,
+    setup: Setup,
+    moves: list[Move],
+    symmetry: int,
+    black_name: str = "Black",
+    white_name: str = "White",
+) -> Board:
+    """Rebuild a game on a fresh board under one of the 8 symmetries."""
+    transform = SYMMETRIES[symmetry]
+    board = Board(
+        size, Player(black_name, BLACK_COLOR), Player(white_name, WHITE_COLOR)
+    )
+    for (row, col), color in setup:
+        board.place_setup_stone(transform(row, col, size), color)
+    for move in moves:
+        if move.is_passed():
+            board.place_move(PASS_MOVE_POSITION, move.get_color())
+        else:
+            row, col = move.get_position()
+            board.place_move(transform(row, col, size), move.get_color())
+    return board
+
+
+def transform_board(
+    board: Board,
+    amount: int = 2,
+    *,
+    setup: Setup | None = None,
+    rng: random.Random | None = None,
+) -> list[Board]:
     """
-    Transform the board with rotation and reflection
+    Replay the board's game under randomly chosen symmetries
 
     Args:
-        board (Board): the board to transform
-        amount (int, optional): the amount of boards to return. Defaults to 2.
+        board (Board): the board whose move history to transform
+        amount (int, optional): how many of the 7 non-identity symmetries to
+            return. Defaults to 2.
+        setup (Setup | None, optional): setup stones the game started from.
+        rng (random.Random | None, optional): source of randomness, for
+            reproducible datasets. Defaults to the global `random` module.
 
     Returns:
-        tuple[Board, ...]: the resulting boards
+        list[Board]: the transformed boards
     """
-    rotated_clockwise_board_90 = Board(
-        board.get_size(),
-        Player(board.get_black_player().get_name(), BLACK_COLOR),
-        Player(board.get_white_player().get_name(), WHITE_COLOR),
-    )
-    rotated_counterclockwise_board_90 = Board(
-        board.get_size(),
-        Player(board.get_black_player().get_name(), BLACK_COLOR),
-        Player(board.get_white_player().get_name(), WHITE_COLOR),
-    )
-    rotated_board_180 = Board(
-        board.get_size(),
-        Player(board.get_black_player().get_name(), BLACK_COLOR),
-        Player(board.get_white_player().get_name(), WHITE_COLOR),
-    )
-    reflected_x_board = Board(
-        board.get_size(),
-        Player(board.get_black_player().get_name(), BLACK_COLOR),
-        Player(board.get_white_player().get_name(), WHITE_COLOR),
-    )
-    reflected_y_board = Board(
-        board.get_size(),
-        Player(board.get_black_player().get_name(), BLACK_COLOR),
-        Player(board.get_white_player().get_name(), WHITE_COLOR),
-    )
-
-    n = board.get_size()
-    for move in board.get_all_moves():
-        if move.is_passed():
-            rotated_clockwise_board_90.pass_move()
-            rotated_counterclockwise_board_90.pass_move()
-            rotated_board_180.pass_move()
-            reflected_x_board.pass_move()
-            reflected_y_board.pass_move()
-        else:
-            # This is a place move
-            row, col = move.get_position()
-            color = move.get_color()
-
-            # Transform coordinates for each transformation
-            # Rotate 90 degrees clockwise: (row, col) -> (col, n - row - 1)
-            new_row, new_col = col, n - row - 1
-            rotated_clockwise_board_90.place_move((new_row, new_col), color)
-
-            # Rotate 90 degrees counterclockwise: (row, col) -> (n - col - 1, row)
-            new_row, new_col = n - col - 1, row
-            rotated_counterclockwise_board_90.place_move((new_row, new_col), color)
-
-            # Rotate 180 degrees: (row, col) -> (n - row - 1, n - col - 1)
-            new_row, new_col = n - row - 1, n - col - 1
-            rotated_board_180.place_move((new_row, new_col), color)
-
-            # Reflect across x-axis (horizontal): (row, col) -> (n - row - 1, col)
-            new_row, new_col = n - row - 1, col
-            reflected_x_board.place_move((new_row, new_col), color)
-
-            # Reflect across y-axis (vertical): (row, col) -> (row, n - col - 1)
-            new_row, new_col = row, n - col - 1
-            reflected_y_board.place_move((new_row, new_col), color)
-
-    boards = [
-        rotated_clockwise_board_90,
-        rotated_counterclockwise_board_90,
-        rotated_board_180,
-        reflected_x_board,
-        reflected_y_board,
+    chooser = rng if rng is not None else random
+    picks = chooser.sample(range(1, len(SYMMETRIES)), min(amount, len(SYMMETRIES) - 1))
+    moves = board.get_all_moves()
+    return [
+        _replay(
+            board.get_size(),
+            setup or [],
+            moves,
+            k,
+            board.get_black_player().get_name(),
+            board.get_white_player().get_name(),
+        )
+        for k in picks
     ]
-    random.shuffle(boards)
-
-    return boards[: min(amount, len(boards))]
 
 
 class SgfPolicyValueDataset(Dataset[Any]):
@@ -115,51 +113,60 @@ class SgfPolicyValueDataset(Dataset[Any]):
 
     MAX_MOVES = 300
 
-    def __init__(self, games: list[Game], /) -> None:
+    def __init__(
+        self, games: list[Game], /, *, augmentations: int = 2, seed: int = 0
+    ) -> None:
         """
         Initialize a dataset from the given games
 
+        Each game yields one sample per move (up to MAX_MOVES) for the
+        original orientation plus `augmentations` randomly chosen symmetries.
+        The side to move in each sample is the color of the move that was
+        actually played, and the value label is +1 if that color won.
+
         Args:
             games (list[Game]): a list of games
+            augmentations (int, optional): extra symmetric copies per game. Defaults to 2.
+            seed (int, optional): seed for choosing the symmetries. Defaults to 0.
         """
         xs: list[torch.Tensor] = []
         ys_policy: list[int] = []
         ys_value: list[float] = []
+        rng = random.Random(seed)
 
         logger.info("SgfPolicyValueDataset received %d games", len(games))
         for idx, game in enumerate(games):
             winner = game.winner
+            size = game.board.get_size()
+            moves = game.board.get_all_moves()[: self.MAX_MOVES]
+            picks = rng.sample(
+                range(1, len(SYMMETRIES)), min(augmentations, len(SYMMETRIES) - 1)
+            )
 
-            # Iterate over augmented version of the game
-            for transformed_board in (game.board, *transform_board(game.board)):
-                board = Board(
-                    game.board.get_size(),
-                    game.black_player,
-                    game.white_player,
-                )
+            for symmetry in (0, *picks):
+                transform = SYMMETRIES[symmetry]
+                board = _replay(size, game.setup, [], symmetry)
+                for move in moves:
+                    color = move.get_color()
+                    # Encode from the point of view of the player who moved,
+                    # even if the record has two moves in a row by one color
+                    # (e.g. after handicap stones White moves first).
+                    board.set_current_player(color)
+                    xs.append(encode_board(board))
 
-                moves = transformed_board.get_all_moves()
-                for move in moves[: min(self.MAX_MOVES, len(moves))]:
-                    to_play = board.get_current_player()
-
-                    x = encode_board(board)
-                    row, col = move.get_position()
-                    y_policy = row_col_to_index(row, col)
-
-                    xs.append(x)
-                    ys_policy.append(y_policy)
+                    if move.is_passed():
+                        position = PASS_MOVE_POSITION
+                    else:
+                        row, col = move.get_position()
+                        position = transform(row, col, size)
+                    ys_policy.append(row_col_to_index(*position))
 
                     if winner is None:
                         ys_value.append(0.0)
                     else:
-                        ys_value.append(
-                            1.0 if winner.get_color() == to_play.get_color() else -1.0
-                        )
+                        ys_value.append(1.0 if winner.get_color() == color else -1.0)
 
-                    if move.is_passed():
-                        board.pass_move()
-                    else:
-                        board.place_move((row, col), to_play.get_color())
+                    board.place_move(position, color)
 
             if idx % 500 == 0:
                 logger.info("%d games parsed", idx)
@@ -234,6 +241,7 @@ def _save_dataset_as_shards(
 
 
 if __name__ == "__main__":
+    logger = setup_logger(name="dataset", log_file="dataset.log", level=logging.INFO)
     root = get_project_root()
     path = root / "data/raw/sgf/19x19"
 

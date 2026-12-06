@@ -372,3 +372,86 @@ class TestRateLimiting:
     def test_health_not_throttled(self, _load: Any, api_client: APIClient) -> None:
         for _ in range(40):
             assert api_client.get("/api/health/").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Input validation (400 instead of 500) and model-name checks
+# ---------------------------------------------------------------------------
+
+
+class TestParamValidation:
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"c_puct": "high"},
+            {"c_puct": 0},
+            {"dirichlet_alpha": -0.1},
+            {"dirichlet_epsilon": 1.5},
+            {"value_weight": "1"},
+            {"policy_weight": None, "temperature": -1},
+            {"select_by": "random"},
+            {"use_alpha_beta": "yes"},
+            {"model": "../../etc/passwd"},
+            {"model": "/var/data/evil"},
+            {"model": ".hidden"},
+            {"model": 5},
+        ],
+    )
+    def test_bad_analyze_params_rejected(self, params: dict[str, Any]) -> None:
+        s = AnalyzeRequestSerializer(data=_valid_payload(params=params))
+        assert not s.is_valid()
+        assert "params" in s.errors
+
+    def test_good_analyze_params_accepted(self) -> None:
+        params = {
+            **_valid_params(),
+            "select_by": "visit_count",
+            "use_alpha_beta": False,
+            "model": "latest",
+        }
+        s = AnalyzeRequestSerializer(data=_valid_payload(params=params))
+        assert s.is_valid(), s.errors
+
+    @pytest.mark.parametrize(
+        "params",
+        [{"device": "foo"}, {"temperature": "abc"}, {"temperature": -1}],
+    )
+    def test_bad_winrate_params_rejected(self, params: dict[str, Any]) -> None:
+        s = WinrateRequestSerializer(data={"moves": [], "params": params})
+        assert not s.is_valid()
+
+    @patch("api.game_api.serializers.torch.cuda.is_available", return_value=False)
+    def test_cuda_rejected_when_unavailable(self, _cuda: Any) -> None:
+        s = WinrateRequestSerializer(data={"moves": [], "params": {"device": "cuda"}})
+        assert not s.is_valid()
+
+    def test_winrate_bad_device_returns_400(self, api_client: APIClient) -> None:
+        response = api_client.post(
+            "/api/winrate/",
+            {"moves": [["B", "D4"]], "params": {"device": "foo"}},
+            format="json",
+        )
+        assert response.status_code == 400
+
+
+class TestModelNameResolution:
+    @pytest.mark.parametrize(
+        "name", ["../x", "/var/data/evil", "..", ".hidden", "a/b", "a\\b", ""]
+    )
+    def test_load_model_rejects_paths(self, name: str) -> None:
+        from lucidtree.nn.agent import load_model
+
+        with pytest.raises(ValueError, match="Invalid model name"):
+            load_model(model=name)
+
+    def test_plain_name_resolves_inside_models(self) -> None:
+        from lucidtree.nn.agent import model_path_for_name, root
+
+        assert (
+            model_path_for_name("latest") == (root / "models" / "latest.pt").resolve()
+        )
+
+
+class TestAdminRemoved:
+    def test_admin_not_routed(self, api_client: APIClient) -> None:
+        assert api_client.get("/admin/").status_code == 404

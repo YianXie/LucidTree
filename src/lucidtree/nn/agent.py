@@ -1,5 +1,6 @@
 # fmt: off
 
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -21,6 +22,32 @@ from lucidtree.nn.model import PolicyValueNetwork
 # fmt: on
 
 root = get_project_root()
+
+# A checkpoint *name* (as opposed to a Path) is a bare file stem under models/.
+MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
+
+
+def model_path_for_name(name: str) -> Path:
+    """
+    Resolve a checkpoint name to models/<name>.pt
+
+    Args:
+        name (str): the checkpoint name, e.g. "latest"
+
+    Raises:
+        ValueError: if the name is not a plain file stem (letters, digits,
+            "_", "-", "."; not starting with "."), so it cannot point outside
+            the models directory
+
+    Returns:
+        Path: the checkpoint path
+    """
+    models_dir = (root / "models").resolve()
+    path = (models_dir / f"{name}.pt").resolve()
+    if not MODEL_NAME_PATTERN.fullmatch(name) or path.parent != models_dir:
+        raise ValueError(f"Invalid model name: {name!r}")
+    return path
+
 
 # Loaded checkpoints, keyed by (resolved path, mtime_ns, size, device). The key
 # includes the file's mtime and size so a replaced checkpoint is picked up
@@ -62,6 +89,7 @@ def load_model(
 
     Raises:
         FileNotFoundError: if the model file does not exist
+        ValueError: if a string model name could point outside models/
 
     Returns:
         PolicyValueNetwork: the loaded model
@@ -69,7 +97,7 @@ def load_model(
     if isinstance(model, Path):
         path = model
     elif isinstance(model, str):
-        path = root / "models" / f"{model}.pt"
+        path = model_path_for_name(model)
     else:
         path = root / "models/latest.pt"
 

@@ -244,16 +244,21 @@ class MCTS:
         Returns:
             tuple[list[tuple[int, int]], list[int]]: the top moves and visits
         """
-        legal = root.legal_mask
+        legal_actions = np.flatnonzero(root.legal_mask)
+        legal_visits = root.N[legal_actions]
+        priors = root.P[legal_actions]
         if select_by == "value":
-            scores = np.array(
-                [root.Q(i) if legal[i] else -np.inf for i in range(len(root.N))]
-            )
-            sorted_scores = np.argsort(scores)[::-1]
-            top_moves = sorted_scores[:include_top_moves]
+            # Rank visited moves by their mean value, then unvisited moves by
+            # prior. An unvisited move's Q is a placeholder 0.0, not an
+            # estimate, so it must not outrank a visited move with Q < 0.
+            q = np.array([root.Q(int(a)) for a in legal_actions], dtype=np.float64)
+            # np.lexsort sorts by the last key first.
+            order = np.lexsort((-priors, -q, legal_visits == 0))
         else:
-            sorted_visits = np.argsort(np.where(legal, root.N, -1))[::-1]
-            top_moves = sorted_visits[:include_top_moves]
+            # Most visits first; ties (notably all unvisited moves) by prior.
+            order = np.lexsort((-priors, -legal_visits))
+        # Only legal moves are ever returned, even if more were requested.
+        top_moves = legal_actions[order][:include_top_moves]
 
         visits = []
         if include_visits:

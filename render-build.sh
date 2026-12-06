@@ -6,7 +6,9 @@ echo "Installing dependencies..."
 mkdir -p .uvbin
 
 # Install uv locally
-curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=".uvbin" sh
+# Pinned installer version, so a new uv release can't change the build.
+UV_VERSION="0.11.32"
+curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | UV_INSTALL_DIR=".uvbin" sh
 
 # Put uv on PATH
 export PATH="$PWD/.uvbin:$PATH"

@@ -81,6 +81,8 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
         device = (
             torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
         )
+    else:
+        device = torch.device(device)
 
     model = load_model(device=device)
 

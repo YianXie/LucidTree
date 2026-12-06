@@ -1,7 +1,7 @@
-from django.contrib import admin
 from django.urls import include, path
 
+# No /admin/: the API has no users or models to administer, and an exposed
+# admin login is attack surface for nothing.
 urlpatterns = [
-    path("admin/", admin.site.urls),
     path("api/", include("api.game_api.urls")),
 ]
