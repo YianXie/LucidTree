@@ -201,3 +201,111 @@ def test_bad_seed_rejected() -> None:
             params={"depth": 1, "seed": "abc"},
             output=_output(),
         )
+
+
+@pytest.mark.parametrize("seed", [-1, 2**32, 10**20, 1.5, True])
+def test_out_of_range_seed_rejected(seed: Any) -> None:
+    # np.random.seed only takes 0 .. 2**32 - 1; anything else used to be a 500.
+    board, black = _board()
+    with pytest.raises(BadRequestError, match="seed"):
+        analyze_position(
+            algo="minimax",
+            board=board,
+            komi=7.5,
+            rules="japanese",
+            to_play=black,
+            params={"depth": 1, "seed": seed},
+            output=_output(),
+        )
+
+
+@pytest.mark.parametrize("seed", [0, 2**32 - 1, 7.0, "42"])
+@patch("lucidtree.engine.analysis.pick_moves_minimax", return_value=[(3, 3)])
+def test_in_range_seed_accepted(_mock: Any, seed: Any) -> None:
+    board, black = _board()
+    result = analyze_position(
+        algo="minimax",
+        board=board,
+        komi=7.5,
+        rules="japanese",
+        to_play=black,
+        params={"depth": 1, "seed": seed},
+        output=_output(),
+    )
+    assert result["top_moves"] == [{"move": "D4"}]
+
+
+def test_failed_seeding_still_restores_rng_state() -> None:
+    from lucidtree.engine.analysis import _seeded_rngs
+
+    random.seed(1)
+    expected = random.random()
+    random.seed(1)
+    with patch("numpy.random.seed", side_effect=ValueError("boom")):
+        with pytest.raises(ValueError, match="boom"):
+            with _seeded_rngs(5):
+                pass
+    assert random.random() == expected
+
+
+# --- unknown model names are a bad request, not a server error -------------
+
+
+@pytest.mark.parametrize("algo", ["mcts", "nn"])
+def test_unknown_model_is_a_bad_request(algo: str) -> None:
+    board, black = _board()
+    with patch(
+        "lucidtree.engine.analysis.load_model",
+        side_effect=FileNotFoundError("Model file not found: 'latest.pt'."),
+    ):
+        with pytest.raises(BadRequestError, match="'latest' is not available"):
+            analyze_position(
+                algo=algo,
+                board=board,
+                komi=7.5,
+                rules="japanese",
+                to_play=black,
+                params={"model": "latest", "num_simulations": 2},
+                output=_output(),
+            )
+
+
+def test_unknown_model_for_policy_output_is_a_bad_request() -> None:
+    # minimax loads a network only for the policy/winrate output.
+    board, black = _board()
+    with (
+        patch("lucidtree.engine.analysis.pick_moves_minimax", return_value=[(3, 3)]),
+        patch(
+            "lucidtree.engine.analysis.load_model",
+            side_effect=FileNotFoundError("missing"),
+        ),
+    ):
+        with pytest.raises(BadRequestError, match="'latest' is not available"):
+            analyze_position(
+                algo="minimax",
+                board=board,
+                komi=7.5,
+                rules="japanese",
+                to_play=black,
+                params={"depth": 1, "model": "latest"},
+                output=_output(include_policy=True),
+            )
+
+
+@pytest.mark.parametrize("params", [{}, {"model": "v1"}])
+def test_missing_default_model_stays_a_server_error(params: dict[str, Any]) -> None:
+    board, black = _board()
+    with patch(
+        "lucidtree.engine.analysis.load_model",
+        side_effect=FileNotFoundError("missing"),
+    ):
+        with pytest.raises(FileNotFoundError):
+            analyze_position(
+                algo="nn",
+                board=board,
+                komi=7.5,
+                rules="japanese",
+                to_play=black,
+                params=params,
+                output=_output(),
+            )
