@@ -470,6 +470,15 @@ uv run python -m scripts.match \
     --name-a v2 --name-b v1 --games 100 --parallel 8 --openings data/raw/sgf
 ```
 
+**KataGo self-play data.** `--input` takes several directories, so the pro games and the kata1 self-play archives from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (extract the daily `YYYY-MM-DDsgfs.tar.bz2` files) can go into one shard set:
+
+```bash
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 data/raw/kata1/sgf --output data/processed_mix
+uv run python -m lucidtree.nn.train --arch v2 --data data/processed_mix --epochs 20
+```
+
+kata1 games keep only the positions KataGo trains on and record its search evaluation for each. The value head then learns `--value-target mix` (half game result, half search value; also `outcome` or `search`), and, for KataGo games, only on positions with komi in `--value-komi-range` (default 7.0–7.5, since the network has no komi input). Pro games always train the value head (`--mask-pro-komi` masks them too). The policy learns from every position. The log reports the share of value-masked positions.
+
 Dataset build logs how many games were skipped and why (handicap, komi out of range, no result, ...). If many games are dropped for komi, widen `--min-komi`/`--max-komi`. `--amp on` enables bf16 mixed precision on MPS, which is faster but less tested; the default is full float32. v1 checkpoints keep working everywhere: the checkpoint records its architecture.
 
 **Speed.** On a GPU (including Apple's MPS) the GPU does the training and the CPU only unpacks and augments batches, so low CPU and RAM use is normal: the whole packed dataset is under 1 GB and does not need to sit in RAM. Every 200 batches the log prints `samples/s` and `waiting for data N%`. If the waiting share stays near 0%, the GPU is the bottleneck, and more loader workers or RAM won't help. To go faster, try `--amp on` (bf16) and a larger batch (`--batch-size 512 --lr 2e-3`), and compare `samples/s` over a short `--data-fraction 0.05` run. If the waiting share is high, raise `--workers`.

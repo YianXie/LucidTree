@@ -50,6 +50,7 @@ uv run python -m scripts.collect_positions --bench 1,2,4,6,8
 
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 data/raw/kata1/sgf --output data/processed_mix
 uv run python -m lucidtree.nn.train --arch v2 --epochs 20          # writes models/v2.pt
 uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
 
@@ -136,8 +137,23 @@ typed `PolicyValueModel`.
 v2 data (`datasets/build_v2.py`) drops games that are not 19×19, have handicap/setup stones, a
 komi outside 5.5–7.5 after `normalize_komi` (Chinese stone komi 3.75/3.8 = 7.5, 2.75/2.8 = 5.5;
 scaled `KM[375]` = 3.75 stones), no winner or fewer than 30 moves; splits by
-game; and stores one orientation per position bit-packed. `PackedPolicyValueDataset(augment=True)`
+game; and stores one orientation per position bit-packed. Every shard also has float16
+`y_search_value`, `y_score`, `weight` and `komi` per position (pro games: outcome, NaN, 1,
+normalized komi), plus uint8 `selfplay` (1 = KataGo game). `--input` takes several directories; each game's source is detected from its
+root comment (`startTurnIdx=` = KataGo self-play; `--source pro|kata1` forces one). KataGo kata1
+self-play SGFs (one game per `.sgf`, or `.sgfs` with one per line; from
+katagoarchive.org/kata1/traininggames) keep only positions with KataGo's per-move evaluation
+(`<white win> <white loss> <no result> <white score> v=.. weight=..`) and weight > 0, take komi as
+written within `--kata1-min-komi`..`--kata1-max-komi` (5.5–8.5), keep AB/AW start positions when
+HA <= 1 (the board starts from them), keep draws (`y_value` 0), drop encore-start games and cut at
+the first double pass. `PackedPolicyValueDataset(augment=True)`
 applies a random one of the 8 symmetries per read (`apply_symmetry` + `POLICY_PERMUTATIONS`).
+Its value target is `value_target` = outcome / search / mix (`value_mix`), and with
+`value_komi_range` positions outside it get a NaN target: `evaluate.masked_value_mse` leaves them
+out of the value loss (normalized by the unmasked count) while the policy trains on everything.
+`train.py --value-target` defaults to mix when the shards have search values, and
+`--value-komi-range` defaults to 7.0 7.5 and masks only KataGo self-play positions (shard array
+`selfplay`); pro positions always train the value head unless `--mask-pro-komi` (`-inf inf` = off).
 
 `train.py` is a CLI (`--help`): per-arch defaults (v1: constant 2.8e-4, `data/processed_v1`,
 `models/v1.pt`; v2: peak 1e-3, 1000 warmup steps, cosine to 2%, `data/processed_v2`,

@@ -11,6 +11,28 @@ LAMBDA_VALUE = 0.5
 LABEL_SMOOTHING = 0.05
 
 
+def masked_value_mse(
+    value: torch.Tensor, target: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Mean squared error over the positions whose target is not NaN.
+
+    A NaN target marks a position left out of the value loss (see
+    ``PackedPolicyValueDataset(value_komi_range=...)``). With no NaN this
+    equals ``F.mse_loss(value, target)``; with every target masked it is 0 and
+    contributes no gradient.
+
+    Returns:
+        tuple[Tensor, Tensor]: the loss and the number of unmasked positions
+    """
+    value = value.view(-1)
+    target = target.view(-1)
+    valid = ~torch.isnan(target)
+    diff = torch.where(valid, value - torch.nan_to_num(target), 0.0)
+    count = valid.sum()
+    return diff.pow(2).sum() / count.clamp(min=1), count
+
+
 @torch.no_grad()
 def evaluate(
     model: nn.Module,
@@ -34,10 +56,12 @@ def evaluate(
         tuple[float, float, float]: the average loss, top 1 pick accuracy, and top 5 pick accuracy
     """
     model.eval()
-    total_loss = 0.0
     correct1 = 0
     correct5 = 0
     total = 0
+    value_loss_sum = 0.0
+    value_count = 0
+    policy_loss_sum = 0.0
 
     for batch in loader:
         x, y_policy, y_value = batch
@@ -55,10 +79,10 @@ def evaluate(
         policy_loss = F.cross_entropy(
             policy_logits, y_policy, label_smoothing=label_smoothing
         )
-        value_loss = F.mse_loss(value, y_value)
-        total_loss += (policy_loss.item() + lambda_value * value_loss.item()) * x.size(
-            0
-        )
+        value_loss, count = masked_value_mse(value, y_value)
+        policy_loss_sum += policy_loss.item() * x.size(0)
+        value_loss_sum += value_loss.item() * int(count)
+        value_count += int(count)
 
         top1_prediction = probs.argmax(dim=1)  # (B,)
         _, top5_indices = probs.topk(k=5, dim=1)  # (B, 5)
@@ -69,7 +93,11 @@ def evaluate(
 
         total += x.size(0)
 
-    avg_loss = total_loss / max(1, total)
+    # Policy loss averaged over every position, value loss over the unmasked
+    # ones (identical to the per-position average when nothing is masked).
+    avg_loss = policy_loss_sum / max(1, total) + lambda_value * (
+        value_loss_sum / max(1, value_count)
+    )
     acc1 = correct1 / max(1, total)
     acc5 = correct5 / max(1, total)
     return avg_loss, acc1, acc5

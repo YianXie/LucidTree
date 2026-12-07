@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 
@@ -18,9 +19,12 @@ from lucidtree.mcts.search import MCTS
 from lucidtree.nn.agent import load_model
 from lucidtree.nn.datasets.build_v2 import (
     GameFilter,
+    Kata1Stats,
     build,
     encode_game,
     normalize_komi,
+    parse_kata1_comment,
+    split_games,
 )
 from lucidtree.nn.datasets.precomputed_dataset import PackedPolicyValueDataset
 from lucidtree.nn.features import encode_board
@@ -296,6 +300,298 @@ def test_build_and_packed_dataset(tmp_path: Path) -> None:
         assert matches
         seen.add(matches[0])
     assert len(seen) > 1  # it really does augment
+
+
+# -- kata1 self-play SGFs ---------------------------------------------------
+
+
+def kata1_sgf(
+    moves: int = 40,
+    root_comment: str = "startTurnIdx=0,initTurnNum=0,gameHash=AB12,gtype=normal",
+    unannotated: int = 0,
+    fast_every: int = 0,
+    double_pass_at: int | None = None,
+    **props: object,
+) -> bytes:
+    """A game in the shape KataGo's WriteSgf::writeSgf produces."""
+    game = sgf.Sgf_game(size=BOARD_SIZE)
+    root = game.get_root()
+    base = {
+        "KM": 7.5,
+        "RU": "Chinese",
+        "HA": 0,
+        "RE": "W+R",
+        "PB": "kata1-b28",
+        "PW": "kata1-b28",
+    }
+    for key, value in {**base, **props}.items():
+        if value is not None:
+            root.set(key, value)
+    root.set("C", root_comment)
+    for i in range(moves):
+        node = game.extend_main_sequence()
+        color = "b" if i % 2 == 0 else "w"
+        passing = double_pass_at is not None and i in (
+            double_pass_at,
+            double_pass_at + 1,
+        )
+        node.set_move(color, None if passing else SPREAD_POINTS[i])
+        if i >= unannotated:
+            weight = 0.0 if fast_every and i % fast_every == 0 else 1.0
+            # White's view: win prob rises 0.40 -> 0.79 over the game.
+            node.set(
+                "C",
+                f"{0.40 + i / 100:.2f} {0.60 - i / 100:.2f} 0.00 {i / 10 - 2:.1f} v=600 weight={weight:.2f}",
+            )
+    return game.serialise().replace(b"\n", b"")
+
+
+def test_parse_kata1_comment() -> None:
+    assert parse_kata1_comment("0.43 0.57 0.00 -1.2 v=600 weight=1.00") == Kata1Stats(
+        0.43, 0.57, 0.0, -1.2, 600, 1.0
+    )
+    reanalyzed = parse_kata1_comment(
+        "Pass for ko 0.50 0.49 0.01 0.3 v=50 rv=800 weight=0.75 result=W+0.5"
+    )
+    assert reanalyzed == Kata1Stats(0.5, 0.49, 0.01, 0.3, 800, 0.75)
+    assert parse_kata1_comment("0.43 0.57 0.00 -1.2 v=600").weight == 1.0  # type: ignore[union-attr]
+    assert parse_kata1_comment("startTurnIdx=0,gtype=normal") is None
+    assert parse_kata1_comment("") is None
+
+
+def test_split_games() -> None:
+    a, b = kata1_sgf(), kata1_sgf(RE="B+3.5")
+    assert split_games(a + b"\n" + b + b"\n\n", ".sgfs") == [a, b]
+    assert split_games(a, ".sgf") == [a]
+
+
+def test_encode_kata1_targets() -> None:
+    f = GameFilter(source="kata1")
+    game = encode_game(kata1_sgf(moves=40), "train", f)
+    assert game.skipped is None and game.y_value is not None
+    assert set(game.extras) == {
+        "y_search_value",
+        "y_score",
+        "weight",
+        "komi",
+        "selfplay",
+    }
+    assert set(game.extras["komi"].tolist()) == {7.5}
+    sv, score = game.extras["y_search_value"], game.extras["y_score"]
+    assert sv.dtype == np.float16 and len(sv) == 40
+    # Move 0 is Black's: White's 0.40 - 0.60 is +0.2 for Black.
+    assert sv[0] == pytest.approx(0.2, abs=1e-3) and score[0] == pytest.approx(
+        2.0, abs=1e-2
+    )
+    assert sv[1] == pytest.approx(-0.18, abs=1e-3) and score[1] == pytest.approx(
+        -1.9, abs=1e-2
+    )
+    assert game.y_value[0] == -1 and game.y_value[1] == 1  # white won
+
+    # Only positions KataGo trains on: annotated, weight > 0.
+    partial = encode_game(kata1_sgf(moves=40, unannotated=10, fast_every=3), "train", f)
+    assert partial.x is not None
+    kept = [i for i in range(10, 40) if i % 3 != 0]
+    assert len(partial.x) == len(kept)
+    assert partial.y_policy is not None
+    assert partial.y_policy.tolist() == [
+        row_col_to_index(*SPREAD_POINTS[i]) for i in kept
+    ]
+
+    # Draws are kept with value 0; komi is not reinterpreted as stones.
+    draw = encode_game(kata1_sgf(KM=7, RE="0"), "train", f)
+    assert draw.y_value is not None and set(draw.y_value.tolist()) == {0}
+    assert encode_game(kata1_sgf(KM=3.5), "train", f).skipped == "komi out of range"
+    assert encode_game(kata1_sgf(KM=9), "train", f).skipped == "komi out of range"
+    six = encode_game(kata1_sgf(KM=6), "train", f)  # kept: komi range 5.5-8.5
+    assert six.skipped is None and set(six.extras["komi"].tolist()) == {6.0}
+    assert encode_game(kata1_sgf(RE="Void"), "train", f).skipped == "no winner"
+    cleanup = kata1_sgf(
+        root_comment="startTurnIdx=0,gtype=cleanuptraining,beganInEncorePhase=1"
+    )
+    assert encode_game(cleanup, "train", f).skipped == "began in encore"
+    # A start position without real handicap: the board starts from the stones.
+    setup = encode_game(kata1_sgf(AB=[(2, 2)], AW=[(16, 16)], PL="b"), "train", f)
+    assert setup.skipped is None and setup.x is not None
+    first = np.unpackbits(setup.x[0], count=V2_PLANES * BOARD_SIZE * BOARD_SIZE)
+    planes = first.reshape(V2_PLANES, BOARD_SIZE, BOARD_SIZE)
+    assert planes[0, 2, 2] == 1 and planes[1, 16, 16] == 1  # own / opponent (Black)
+    assert planes[0].sum() == 1 and planes[1].sum() == 1
+    real_handicap = kata1_sgf(HA=2, AB=[(2, 2), (16, 16)])
+    assert encode_game(real_handicap, "train", f).skipped == "handicap/setup stones"
+    clash = kata1_sgf(AB=[(2, 2)], AW=[(2, 2)])
+    assert encode_game(clash, "train", f).skipped in ("illegal move", "unparseable")
+    assert (
+        encode_game(kata1_sgf(unannotated=40), "train", f).skipped
+        == "no annotated positions"
+    )
+
+    # Cut at the first double pass: moves 36 and 37 pass, so 36 positions + pass 36.
+    cut = encode_game(kata1_sgf(moves=40, double_pass_at=35), "train", f)
+    assert cut.y_policy is not None and len(cut.y_policy) == 36
+    assert cut.y_policy[-1] == row_col_to_index(*PASS_MOVE_POSITION)
+
+    # Pro games: search value = outcome, no score, weight 1, normalized komi;
+    # draws and setup stones are still skipped.
+    pro = encode_game(sgf_bytes(moves=40, RE="W+3.5", KM=3.75), "train")
+    assert pro.skipped is None and pro.y_value is not None
+    assert pro.extras["y_search_value"].tolist() == pro.y_value.tolist()
+    assert np.isnan(pro.extras["y_score"]).all()
+    assert set(pro.extras["weight"].tolist()) == {1.0}
+    assert set(pro.extras["komi"].tolist()) == {7.5}
+    forced = GameFilter(source="pro")
+    assert encode_game(kata1_sgf(KM=7, RE="0"), "train", forced).skipped == "no winner"
+    assert encode_game(sgf_bytes(AB=[(3, 3)]), "train").skipped == (
+        "handicap/setup stones"
+    )
+    # "auto" (the default) tells them apart by KataGo's root comment.
+    auto = encode_game(kata1_sgf(moves=40, unannotated=10), "train")
+    assert auto.x is not None and len(auto.x) == 30
+
+
+def test_build_kata1_shards(tmp_path: Path) -> None:
+    raw = tmp_path / "raw" / "2026-12-03sgfs" / "kata1-b28"
+    raw.mkdir(parents=True)
+    for i in range(6):
+        games = [
+            kata1_sgf(moves=36 + i + j, RE="B+R" if j % 2 else "W+1.5")
+            for j in range(3)
+        ]
+        (raw / f"{i}.sgfs").write_bytes(b"\n".join(games) + b"\n")
+    out = tmp_path / "out"
+    stats = build(
+        tmp_path / "raw",
+        out,
+        shard_size=100,
+        fractions=(0.5, 0.25, 0.25),
+        game_filter=GameFilter(source="kata1", min_komi=7.0),
+    )
+    assert stats["games"] == 18
+    total = stats["train positions"] + stats["val positions"] + stats["test positions"]
+    assert total == sum(36 + i + j for i in range(6) for j in range(3))
+    with np.load(sorted((out / "train").glob("*.npz"))[0]) as shard:
+        n = len(shard["X"])
+        for key in ("y_search_value", "y_score", "weight"):
+            assert shard[key].shape == (n,) and shard[key].dtype == np.float16
+        assert np.all(np.abs(shard["y_search_value"]) <= 1)
+        # Shuffled together: in the fixture, value = 0.2 * score +/- 0.2 per row.
+        sv = shard["y_search_value"].astype(np.float32)
+        score = shard["y_score"].astype(np.float32)
+        assert np.allclose(np.abs(sv - 0.2 * score), 0.2, atol=2e-3)
+    dataset = PackedPolicyValueDataset(out / "train", augment=True)
+    assert len(dataset) == stats["train positions"]
+    x, _, y_v = dataset[0]
+    assert x.shape == (V2_PLANES, BOARD_SIZE, BOARD_SIZE) and float(y_v) in (-1.0, 1.0)
+
+
+def test_build_mixed_inputs_and_value_targets(tmp_path: Path) -> None:
+    pro_dir, kata_dir = tmp_path / "pro", tmp_path / "kata1"
+    pro_dir.mkdir()
+    kata_dir.mkdir()
+    for i in range(4):
+        (pro_dir / f"p{i}.sgf").write_bytes(sgf_bytes(moves=40, KM=6.5))
+        km = 7.5 if i % 2 else 6
+        (kata_dir / f"k{i}.sgf").write_bytes(kata1_sgf(moves=40, KM=km))
+    out = tmp_path / "out"
+    stats = build([pro_dir, kata_dir], out, shard_size=1000, fractions=(1.0, 0.0, 0.0))
+    assert stats["games"] == 8 and stats["train positions"] == 8 * 40
+
+    with np.load(out / "train" / "0000.npz") as shard:
+        komi = shard["komi"].astype(np.float32)
+        outcome = shard["y_value"].astype(np.float32)
+        search = shard["y_search_value"].astype(np.float32)
+        selfplay = shard["selfplay"]
+    assert selfplay.dtype == np.uint8 and int(selfplay.sum()) == 4 * 40
+    assert sorted(set(komi.tolist())) == [6.0, 6.5, 7.5]
+    in_range = (komi >= 7.0) & (komi <= 7.5)
+
+    def targets(**kwargs: object) -> np.ndarray:
+        dataset = PackedPolicyValueDataset(out / "train", **kwargs)  # type: ignore[arg-type]
+        _, _, y_v = dataset.__getitems__(list(range(len(dataset))))
+        return y_v.numpy()
+
+    assert np.array_equal(targets(), outcome)  # default: outcome, no mask
+    assert np.allclose(targets(value_target="search"), search)
+    mixed = targets(value_target="mix", value_mix=0.25)
+    assert np.allclose(mixed, 0.25 * search + 0.75 * outcome)
+    # Only self-play positions are masked by default; pro games (komi 6.5) keep
+    # their value target unless mask_pro_komi=True.
+    expected = ~in_range & (selfplay == 1)
+    assert sorted(set(komi[selfplay == 0].tolist())) == [6.5]
+    masked = targets(value_target="search", value_komi_range=(7.0, 7.5))
+    assert np.array_equal(np.isnan(masked), expected)
+    assert np.allclose(masked[~expected], search[~expected])
+    strict = targets(value_komi_range=(7.0, 7.5), mask_pro_komi=True)
+    assert np.array_equal(np.isnan(strict), ~in_range)
+    # Per-sample reads agree with the batched path.
+    single = PackedPolicyValueDataset(out / "train", value_komi_range=(7.0, 7.5))
+    for index in range(len(single)):
+        value = float(single[index][2])
+        assert np.isnan(value) == expected[index]
+
+    # Old shards without komi/search arrays: outcome, komi counts as 7.5.
+    legacy = tmp_path / "legacy" / "train"
+    legacy.mkdir(parents=True)
+    with np.load(out / "train" / "0000.npz") as shard:
+        np.savez_compressed(
+            legacy / "0000.npz",
+            **{
+                k: shard[k]
+                for k in ("X", "y_policy", "y_value", "planes", "board_size")
+            },
+        )
+    old = PackedPolicyValueDataset(
+        legacy, value_target="mix", value_komi_range=(7.0, 7.5)
+    )
+    assert not old.has_search_value
+    assert np.array_equal(old.__getitems__(list(range(len(old))))[2].numpy(), outcome)
+    # ... and are never value-masked (no komi/selfplay arrays).
+    off = PackedPolicyValueDataset(legacy, value_komi_range=(0.0, 1.0))
+    assert not np.isnan(off.__getitems__([0, 1])[2].numpy()).any()
+
+
+def test_masked_value_mse() -> None:
+    from lucidtree.nn.evaluate import masked_value_mse
+
+    value = torch.tensor([0.5, -0.5, 0.0, 1.0], requires_grad=True)
+    target = torch.tensor([1.0, float("nan"), 0.0, float("nan")])
+    loss, count = masked_value_mse(value, target)
+    assert int(count) == 2 and float(loss.detach()) == pytest.approx(0.125)
+    loss.backward()
+    assert value.grad is not None and value.grad[1] == 0 and value.grad[3] == 0
+    full = torch.tensor([1.0, -1.0, 0.0, 1.0])
+    assert float(masked_value_mse(value, full)[0]) == pytest.approx(
+        float(torch.nn.functional.mse_loss(value, full))
+    )
+    none, n = masked_value_mse(value, torch.full((4,), float("nan")))
+    assert int(n) == 0 and float(none) == 0.0
+
+
+def test_train_on_kata1_shards_with_value_mask(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for i in range(10):
+        km = 7.5 if i % 2 else 6
+        (raw / f"k{i}.sgf").write_bytes(kata1_sgf(moves=40, KM=km, RE="B+2.5"))
+    data = tmp_path / "data"
+    build(raw, data, shard_size=64, fractions=(0.6, 0.2, 0.2))
+    args = parse_args(["--arch", "v2", "--data", str(data)])
+    assert args.value_target is None and tuple(args.value_komi_range) == (7.0, 7.5)
+    out = tmp_path / "v2.pt"
+    with caplog.at_level(logging.INFO, logger="training"):
+        train_main(
+            [
+                "--arch", "v2", "--data", str(data), "--out", str(out),
+                "--blocks", "1", "--channels", "8", "--batch-size", "32",
+                "--device", "cpu", "--warmup-steps", "2", "--no-plot", "--epochs", "1",
+            ]
+        )  # fmt: skip
+    assert torch.load(out, weights_only=True)["epoch"] == 0
+    assert "Value target mix" in caplog.text  # the default for kata1 shards
+    done = [r.getMessage() for r in caplog.records if "value-masked" in r.getMessage()]
+    assert done and "value-masked 0.0%" not in done[-1]
 
 
 # -- training -------------------------------------------------------------
