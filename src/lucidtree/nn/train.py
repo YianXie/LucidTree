@@ -37,7 +37,12 @@ from lucidtree.nn.datasets.precomputed_dataset import (
     ShardBlockSampler,
     identity_collate,
 )
-from lucidtree.nn.evaluate import LABEL_SMOOTHING, LAMBDA_VALUE, evaluate
+from lucidtree.nn.evaluate import (
+    LABEL_SMOOTHING,
+    LAMBDA_VALUE,
+    evaluate,
+    masked_value_mse,
+)
 from lucidtree.nn.model import (
     PolicyValueModel,
     PolicyValueNetwork,
@@ -139,6 +144,10 @@ def train_one_epoch(
     step_end = window_start
     window_wait = 0.0
     window_samples = 0
+    # Positions left out of the value loss (NaN value target; see
+    # PackedPolicyValueDataset's value_komi_range).
+    seen_positions = 0
+    masked_positions = 0
     for idx, batch in enumerate(loader):
         window_wait += time.perf_counter() - step_end
         x, y_policy, y_value = batch
@@ -156,7 +165,7 @@ def train_one_epoch(
             policy_loss = F.cross_entropy(
                 policy_logits, y_policy, label_smoothing=label_smoothing
             )
-            value_loss = F.mse_loss(value, y_value)
+            value_loss, value_count = masked_value_mse(value, y_value)
             loss = (
                 policy_loss + lambda_value * value_loss
             ) / gradient_accumulation_steps
@@ -179,19 +188,22 @@ def train_one_epoch(
 
         total += float(loss.item()) * gradient_accumulation_steps
         processed += 1
+        seen_positions += x.shape[0]
+        masked_positions += x.shape[0] - int(value_count)
         step_end = time.perf_counter()
 
         if (idx + 1) % log_every == 0:
             elapsed = step_end - window_start
             logger.info(
                 "Epoch %d | batch %d/%d | loss %.4f | %.0f samples/s | "
-                "waiting for data %.0f%%",
+                "waiting for data %.0f%% | value-masked %.1f%%",
                 epoch,
                 idx + 1,
                 len(loader),
                 total / processed,
                 window_samples / max(elapsed, 1e-9),
                 100.0 * window_wait / max(elapsed, 1e-9),
+                100.0 * masked_positions / max(1, seen_positions),
             )
             window_start, window_wait, window_samples = step_end, 0.0, 0
 
@@ -202,6 +214,12 @@ def train_one_epoch(
         if scheduler is not None:
             scheduler.step()
 
+    logger.info(
+        "Epoch %d done | %d positions | value-masked %.1f%%",
+        epoch,
+        seen_positions,
+        100.0 * masked_positions / max(1, seen_positions),
+    )
     return total / max(1, processed)
 
 
@@ -288,6 +306,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1.0,
         help="fraction of shards to use (for quick trial runs)",
     )
+    parser.add_argument(
+        "--value-target",
+        choices=PackedPolicyValueDataset.VALUE_TARGETS,
+        default=None,
+        help="v2 value target: outcome (game result), search (KataGo's search "
+        "value) or mix. Default: mix when the shards have search values, else "
+        "outcome",
+    )
+    parser.add_argument(
+        "--value-mix",
+        type=float,
+        default=0.5,
+        help="weight of the search value in --value-target mix (default 0.5)",
+    )
+    parser.add_argument(
+        "--value-komi-range",
+        type=float,
+        nargs=2,
+        default=(7.0, 7.5),
+        metavar=("LOW", "HIGH"),
+        help="v2: train the value head only on KataGo self-play positions with "
+        "komi in [LOW, HIGH] (pro positions always train it unless "
+        "--mask-pro-komi); the policy uses every position. Pass -inf inf to turn "
+        "the mask off (default: 7.0 7.5)",
+    )
+    parser.add_argument(
+        "--mask-pro-komi",
+        action="store_true",
+        help="apply --value-komi-range to pro games too",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
         "--plot",
@@ -345,12 +393,29 @@ def load_datasets(
             for split in ("train", "val", "test")
         )
         return train, val, test
+    probe = PackedPolicyValueDataset(args.data / "train", args.data_fraction)
+    if args.value_target is None:
+        args.value_target = "mix" if probe.has_search_value else "outcome"
+    value_options: dict[str, Any] = {
+        "value_target": args.value_target,
+        "value_mix": args.value_mix,
+        "value_komi_range": tuple(args.value_komi_range),
+        "mask_pro_komi": args.mask_pro_komi,
+    }
     return (
         PackedPolicyValueDataset(
-            args.data / "train", args.data_fraction, seed=args.seed, augment=True
+            args.data / "train",
+            args.data_fraction,
+            seed=args.seed,
+            augment=True,
+            **value_options,
         ),
-        PackedPolicyValueDataset(args.data / "val", args.data_fraction),
-        PackedPolicyValueDataset(args.data / "test", args.data_fraction),
+        PackedPolicyValueDataset(
+            args.data / "val", args.data_fraction, **value_options
+        ),
+        PackedPolicyValueDataset(
+            args.data / "test", args.data_fraction, **value_options
+        ),
     )
 
 
@@ -415,6 +480,13 @@ def main(argv: list[str] | None = None) -> None:
         len(val_dataset),
         len(test_dataset),
     )
+    if args.arch == "v2":
+        logger.info(
+            "Value target %s (mix %.2f) | value head trained on komi %s-%s",
+            args.value_target,
+            args.value_mix,
+            *args.value_komi_range,
+        )
 
     def loader(dataset: NPZPolicyValueDataset, sampler: Any = None) -> DataLoader[Any]:
         return DataLoader[Any](

@@ -219,7 +219,23 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     `y_value`. Positions are stored in one orientation; with `augment=True`
     every read picks one of the 8 board symmetries at random and transforms
     the planes and the policy target together.
+
+    The value target returned is chosen by `value_target`:
+
+    - ``"outcome"``: ``y_value``, the game result for the side to move
+    - ``"search"``: ``y_search_value``, KataGo's search evaluation
+    - ``"mix"``: ``value_mix * search + (1 - value_mix) * outcome``
+
+    Shards without ``y_search_value`` (pro-only or older builds) use the outcome
+    for it. With `value_komi_range=(low, high)` the value target is NaN for
+    KataGo self-play positions (``selfplay`` = 1) whose ``komi`` is outside it;
+    pro positions and shards without those arrays are never masked unless
+    `mask_pro_komi=True`. The trainer leaves masked positions out of the value loss
+    (:func:`lucidtree.nn.evaluate.masked_value_mse`) but still trains the policy
+    on them.
     """
+
+    VALUE_TARGETS = ("outcome", "search", "mix")
 
     def __init__(
         self,
@@ -229,14 +245,48 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         seed: int | None = 0,
         *,
         augment: bool = False,
+        value_target: str = "outcome",
+        value_mix: float = 0.5,
+        value_komi_range: tuple[float, float] | None = None,
+        mask_pro_komi: bool = False,
     ) -> None:
         super().__init__(path, percentage, shard_cache_size, seed)
+        if value_target not in self.VALUE_TARGETS:
+            raise ValueError(f"value_target must be one of {self.VALUE_TARGETS}")
         self.augment = augment
+        self.value_target = value_target
+        self.value_mix = value_mix
+        self.value_komi_range = value_komi_range
+        self.mask_pro_komi = mask_pro_komi
         self.base_seed = 0 if seed is None else seed
         self._rng: np.random.Generator | None = None
         with np.load(self.shard_paths[0]) as data:
             self.planes = int(data["planes"])
             self.board_size = int(data["board_size"])
+            self.has_search_value = "y_search_value" in data.files
+
+    def _value_targets(self, data: dict[str, np.ndarray], local: Any) -> np.ndarray:
+        """The value targets (float32, NaN = masked) for rows `local` of a shard."""
+        outcome = np.asarray(data["y_value"][local], dtype=np.float32)
+        if self.value_target == "outcome" or "y_search_value" not in data:
+            target = outcome
+        else:
+            search = np.asarray(data["y_search_value"][local], dtype=np.float32)
+            if self.value_target == "search":
+                target = search
+            else:
+                target = self.value_mix * search + (1.0 - self.value_mix) * outcome
+        if self.value_komi_range is not None and "komi" in data:
+            low, high = self.value_komi_range
+            komi = np.asarray(data["komi"][local], dtype=np.float32)
+            masked = (komi < low) | (komi > high)
+            if not self.mask_pro_komi:
+                if "selfplay" in data:
+                    masked &= np.asarray(data["selfplay"][local]) == 1
+                else:
+                    masked[...] = False
+            target = np.where(masked, np.nan, target)
+        return np.asarray(target, dtype=np.float32)
 
     def _get_shard(self, shard_id: int) -> dict[str, np.ndarray]:
         if shard_id in self._cache:
@@ -250,6 +300,9 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
                 "y_policy": data["y_policy"],
                 "y_value": data["y_value"],
             }
+            for key in ("y_search_value", "komi", "selfplay"):
+                if key in data.files:
+                    arrays[key] = data[key]
         self._cache[shard_id] = arrays
         return arrays
 
@@ -280,7 +333,9 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         return (
             torch.from_numpy(x.astype(np.float32)),
             torch.tensor(y_p, dtype=torch.int64),
-            torch.tensor(float(data["y_value"][local_idx]), dtype=torch.float32),
+            torch.tensor(
+                float(self._value_targets(data, local_idx)), dtype=torch.float32
+            ),
         )
 
     def __getitems__(
@@ -314,7 +369,7 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
                 packed = np.empty((n, rows.shape[1]), dtype=np.uint8)
             packed[positions] = rows
             y_policy[positions] = data["y_policy"][local]
-            y_value[positions] = data["y_value"][local]
+            y_value[positions] = self._value_targets(data, local)
 
         assert packed is not None  # noqa: S101 - indices is non-empty
         bits = np.unpackbits(packed, axis=1, count=self.planes * size * size)
