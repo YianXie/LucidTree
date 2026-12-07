@@ -368,6 +368,47 @@ class TestRateLimiting:
             ]
         assert codes == [200, 200, 429]
 
+    @pytest.mark.parametrize(
+        ("configured", "sent", "expected"),
+        [
+            # The trusted backend is not throttled per IP.
+            ("s3cret", "s3cret", [200, 200, 200]),
+            # A wrong or missing key gets the normal per-IP limit.
+            ("s3cret", "guess", [200, 200, 429]),
+            ("s3cret", None, [200, 200, 429]),
+            # With no key configured, the header means nothing.
+            ("", "", [200, 200, 429]),
+        ],
+    )
+    @patch(
+        "api.game_api.services.analyze",
+        return_value={"top_moves": [], "algorithm": "mcts", "stats": {}},
+    )
+    def test_service_key_skips_per_ip_limit(
+        self,
+        _mock: Any,
+        configured: str,
+        sent: str | None,
+        expected: list[int],
+        api_client: APIClient,
+    ) -> None:
+        from rest_framework.settings import api_settings
+        from rest_framework.throttling import ScopedRateThrottle
+
+        headers = {} if sent is None else {"HTTP_X_LUCIDTREE_SERVICE_KEY": sent}
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "analyze": "2/min"}
+        with (
+            patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates),
+            override_settings(LUCIDTREE_SERVICE_KEY=configured),
+        ):
+            codes = [
+                api_client.post(
+                    "/api/analyze/", _valid_payload(), format="json", **headers
+                ).status_code
+                for _ in range(3)
+            ]
+        assert codes == expected
+
     @patch("api.game_api.services.load_model")
     def test_health_not_throttled(self, _load: Any, api_client: APIClient) -> None:
         for _ in range(40):

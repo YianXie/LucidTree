@@ -188,6 +188,12 @@ LUCIDTREE_LIMITS = {
 
 # Rate limiting (per client IP) for the expensive endpoints.
 
+# Shared secret for a trusted backend (LucidGo). Requests that send it in the
+# X-LucidTree-Service-Key header skip the per-IP rate limit, because all of
+# that backend's users reach LucidTree from one IP; the backend applies its own
+# per-user limits instead. Empty (the default) disables the exemption.
+LUCIDTREE_SERVICE_KEY = os.environ.get("LUCIDTREE_SERVICE_KEY", "")
+
 REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "analyze": os.environ.get("LUCIDTREE_ANALYZE_RATE", "30/min"),

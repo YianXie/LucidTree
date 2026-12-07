@@ -156,7 +156,7 @@ Notes on the request:
 - Only 19×19 boards are supported; there is no board-size field.
 - `komi` and `rules` only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network's value does not depend on them: it was trained on professional games and has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
-- Limits (configurable with `LUCIDTREE_*` environment variables): `num_simulations` ≤ 5000, `depth` ≤ 3, `include_top_moves` ≤ 20, at most 1000 moves, a 20 s time budget per request, and 30 requests/min per IP on `/analyze/` and `/winrate/`.
+- Limits (configurable with `LUCIDTREE_*` environment variables): `num_simulations` ≤ 5000, `depth` ≤ 3, `include_top_moves` ≤ 20, at most 1000 moves, a 20 s time budget per request, and 30 requests/min per IP on `/analyze/` and `/winrate/`. A backend that proxies many users from one IP (LucidGo) can skip the per-IP limit by sending `LUCIDTREE_SERVICE_KEY` in an `X-LucidTree-Service-Key` header; it should then rate-limit its own users.
 - Winrates are percentages for both colours: `{"black": …, "white": …}`.
 
 <details>

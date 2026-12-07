@@ -5,7 +5,6 @@ from typing import Any
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView, Request
 
 from api.game_api import services
@@ -15,6 +14,7 @@ from api.game_api.serializers import (
     WinrateRequestSerializer,
     WinrateResponseSerializer,
 )
+from api.game_api.throttling import ServiceAwareScopedRateThrottle
 from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
@@ -43,7 +43,7 @@ class HealthView(APIView):
 class AnalyzeView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [ServiceAwareScopedRateThrottle]
     throttle_scope = "analyze"
 
     def post(self, request: Request) -> Response:
@@ -70,7 +70,7 @@ class AnalyzeView(APIView):
 class WinrateView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [ServiceAwareScopedRateThrottle]
     throttle_scope = "winrate"
 
     def post(self, request: Request) -> Response:
