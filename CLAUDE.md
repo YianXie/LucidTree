@@ -242,8 +242,10 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 
-`/analyze/` and `/winrate/` are rate-limited per IP (DRF `ScopedRateThrottle`); there is no
-`/admin/`. All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
+`/analyze/` and `/winrate/` are rate-limited per IP (`throttling.ServiceAwareScopedRateThrottle`,
+a DRF `ScopedRateThrottle`), except for requests whose `X-LucidTree-Service-Key` header matches
+`LUCIDTREE_SERVICE_KEY`: LucidGo's backend sends all its users' requests from one IP and throttles
+per user itself. There is no `/admin/`. All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
 Flow: `views.py` → `services.analyze()` / `services.winrate()` → builds a `Board` from the move
 list → runs the selected algorithm → serializes results. `BadRequestError` maps to HTTP 400;
 anything else is logged and returns HTTP 500.
@@ -273,4 +275,5 @@ Copy `src/api/.env.example` to `src/api/.env`:
 ENVIRONMENT=""     # "development" for local dev; anything else (default) is treated as production
 SECRET_KEY=""      # required unless ENVIRONMENT=development, which falls back to an insecure dev key
 ```
-`ENVIRONMENT=development` also turns on `DEBUG`.
+`ENVIRONMENT=development` also turns on `DEBUG`. `LUCIDTREE_SERVICE_KEY` (optional) is the shared
+secret LucidGo's backend sends to skip the per-IP rate limit; set the same value on both services.
