@@ -238,8 +238,11 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   Response: `top_moves`, `algorithm`, `stats`. `komi`/`rules` only affect
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
-  a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name.
-- `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`).
+  a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
+  (`models/<name>.pt`, default `v1`; a name that is not on the server is a 400).
+- `GET /api/models/` — `{"models": ["v1", "v2"], "default": "v1"}`: the `models/*.pt` checkpoints
+  on this server, i.e. what `params.model` accepts. Not throttled. LucidGo's model picker reads it.
+- `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 
 `/analyze/` and `/winrate/` are rate-limited per IP (`throttling.ServiceAwareScopedRateThrottle`,

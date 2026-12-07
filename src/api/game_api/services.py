@@ -8,10 +8,10 @@ from django.conf import settings
 
 from api.common.utils import build_board_from_request, parse_move, parse_player
 from lucidtree.constants import BLACK_COLOR
-from lucidtree.engine.analysis import analyze_position
+from lucidtree.engine.analysis import analyze_position, load_requested_model
 from lucidtree.engine.winrate import generate_winrate
 from lucidtree.go.player import Player
-from lucidtree.nn.agent import load_model
+from lucidtree.nn.agent import DEFAULT_MODEL_NAME, available_model_names, load_model
 
 # fmt: on
 
@@ -84,7 +84,7 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
     else:
         device = torch.device(device)
 
-    model = load_model(device=device)
+    _, model = load_requested_model(params, device)
 
     return {
         "winrate": generate_winrate(
@@ -97,6 +97,16 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
             model=model,
         )
     }
+
+
+def list_models() -> dict[str, Any]:
+    """
+    The checkpoints this server can analyze with, for params.model
+
+    Returns:
+        dict[str, Any]: {"models": [...names], "default": "v1"}
+    """
+    return {"models": available_model_names(), "default": DEFAULT_MODEL_NAME}
 
 
 def model_available() -> bool:

@@ -40,6 +40,16 @@ class HealthView(APIView):
         )
 
 
+class ModelsView(APIView):
+    """The checkpoint names a client can send as params.model."""
+
+    authentication_classes: list[Any] = []
+    permission_classes: list[Any] = []
+
+    def get(self, request: Request) -> Response:
+        return Response(services.list_models(), status=status.HTTP_200_OK)
+
+
 class AnalyzeView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []

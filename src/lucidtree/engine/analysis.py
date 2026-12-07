@@ -16,6 +16,7 @@ from lucidtree.go.coordinates import gtp_to_index, gtp_to_row_col, row_col_to_gt
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 from lucidtree.nn.agent import (
+    DEFAULT_MODEL_NAME,
     get_policy_value,
     load_model,
     pick_moves_mcts,
@@ -34,11 +35,8 @@ _SEED_LOCK = threading.Lock()
 # np.random.seed accepts only 0 .. 2**32 - 1.
 MAX_SEED = 2**32 - 1
 
-# The checkpoint used when a request names no model.
-DEFAULT_MODEL_NAME = "v1"
 
-
-def _load_requested_model(
+def load_requested_model(
     params: dict[str, Any], device: torch.device
 ) -> tuple[str, PolicyValueModel]:
     """
@@ -300,7 +298,7 @@ def _analyze_position(
 
             # Load once: every search below (and the policy/winrate block) reuses it.
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model_name, model = _load_requested_model(params, device)
+            model_name, model = load_requested_model(params, device)
             policy_device = device
 
             mcts_stats: dict[str, Any] = {}
@@ -371,7 +369,7 @@ def _analyze_position(
             if use_time_limit:
                 nn_kw["max_time_ms"] = max_time_ms
 
-            model_name, checkpoint_model = _load_requested_model(params, device)
+            model_name, checkpoint_model = load_requested_model(params, device)
             top_moves = pick_moves_nn(model=checkpoint_model, board=board, **nn_kw)
 
             model = checkpoint_model
@@ -461,7 +459,7 @@ def _analyze_position(
         infer_device: torch.device
         if model is None:
             infer_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            _, model = _load_requested_model(params, infer_device)
+            _, model = load_requested_model(params, infer_device)
         else:
             infer_device = cast(torch.device, policy_device)
         policy_softmax_temperature = float(params.get("temperature", 0.0))
