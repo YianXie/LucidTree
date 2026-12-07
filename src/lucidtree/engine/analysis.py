@@ -31,6 +31,39 @@ from lucidtree.nn.model import PolicyValueModel
 # runs keeps two seeded requests from interleaving their random streams.
 _SEED_LOCK = threading.Lock()
 
+# np.random.seed accepts only 0 .. 2**32 - 1.
+MAX_SEED = 2**32 - 1
+
+# The checkpoint used when a request names no model.
+DEFAULT_MODEL_NAME = "v1"
+
+
+def _load_requested_model(
+    params: dict[str, Any], device: torch.device
+) -> tuple[str, PolicyValueModel]:
+    """
+    Load the checkpoint a request names in params.model (default v1)
+
+    A model the client asked for that this server does not have is a bad
+    request. A missing default checkpoint stays a server error, which the
+    health check also reports.
+
+    Raises:
+        BadRequestError: if params.model names a checkpoint that is not present
+
+    Returns:
+        tuple[str, PolicyValueModel]: the model name and the loaded model
+    """
+    model_name = params.get("model", DEFAULT_MODEL_NAME)
+    try:
+        return model_name, load_model(model=model_name, device=device)
+    except FileNotFoundError:
+        if model_name == DEFAULT_MODEL_NAME:
+            raise
+        raise BadRequestError(
+            f"Model '{model_name}' is not available on this server."
+        ) from None
+
 
 @contextmanager
 def _seeded_rngs(seed: int) -> Generator[None]:
@@ -46,10 +79,10 @@ def _seeded_rngs(seed: int) -> Generator[None]:
             list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
         )
         with torch.random.fork_rng(devices=devices):
-            random.seed(seed)
-            np.random.seed(seed)
-            torch.manual_seed(seed)
             try:
+                random.seed(seed)
+                np.random.seed(seed)
+                torch.manual_seed(seed)
                 yield
             finally:
                 random.setstate(py_state)
@@ -91,10 +124,16 @@ def analyze_position(
     seed = params.get("seed", None)
     if seed is None or seed == "":
         return _analyze_position(**kwargs)
+    if isinstance(seed, bool) or (isinstance(seed, float) and not seed.is_integer()):
+        raise BadRequestError(f"params.seed must be a valid integer, but got '{seed}'.")
     try:
         seed = int(seed)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         raise BadRequestError(f"params.seed must be a valid integer, but got '{seed}'.")
+    if not 0 <= seed <= MAX_SEED:
+        raise BadRequestError(
+            f"params.seed must be between 0 and {MAX_SEED}, but got {seed}."
+        )
     with _seeded_rngs(seed):
         return _analyze_position(**kwargs)
 
@@ -250,7 +289,6 @@ def _analyze_position(
 
     match algo:
         case "mcts":
-            model_name = params.get("model", "v1")
             num_simulations = params.get("num_simulations", 1000)
             c_puct = params.get("c_puct", 1.5)
             dirichlet_alpha = params.get("dirichlet_alpha", 0.0)
@@ -262,7 +300,7 @@ def _analyze_position(
 
             # Load once: every search below (and the policy/winrate block) reuses it.
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model = load_model(model=model_name, device=device)
+            model_name, model = _load_requested_model(params, device)
             policy_device = device
 
             mcts_stats: dict[str, Any] = {}
@@ -322,7 +360,6 @@ def _analyze_position(
                 stats["prediction_graphs_truncated"] = truncated
 
         case "nn":
-            model_name = params.get("model", "v1")
             policy_softmax_temperature = params.get("temperature", 0.0)
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -334,10 +371,7 @@ def _analyze_position(
             if use_time_limit:
                 nn_kw["max_time_ms"] = max_time_ms
 
-            checkpoint_model = load_model(
-                model=model_name,
-                device=device,
-            )
+            model_name, checkpoint_model = _load_requested_model(params, device)
             top_moves = pick_moves_nn(model=checkpoint_model, board=board, **nn_kw)
 
             model = checkpoint_model
@@ -426,9 +460,8 @@ def _analyze_position(
     if include_policy or include_winrate:
         infer_device: torch.device
         if model is None:
-            model_name = params.get("model", "v1")
             infer_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model = load_model(model=model_name, device=infer_device)
+            _, model = _load_requested_model(params, infer_device)
         else:
             infer_device = cast(torch.device, policy_device)
         policy_softmax_temperature = float(params.get("temperature", 0.0))

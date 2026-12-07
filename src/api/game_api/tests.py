@@ -425,6 +425,28 @@ class TestParamValidation:
         s = WinrateRequestSerializer(data={"moves": [], "params": {"device": "cuda"}})
         assert not s.is_valid()
 
+    @patch(
+        "lucidtree.engine.analysis.load_model",
+        side_effect=FileNotFoundError("Model file not found: 'latest.pt'."),
+    )
+    def test_unknown_model_returns_400(self, _load: Any, api_client: APIClient) -> None:
+        response = api_client.post(
+            "/api/analyze/",
+            _valid_payload(algo="nn", params={"model": "latest"}),
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "'latest' is not available" in response.data["detail"]
+
+    def test_out_of_range_seed_returns_400(self, api_client: APIClient) -> None:
+        response = api_client.post(
+            "/api/analyze/",
+            _valid_payload(algo="minimax", params={"depth": 1, "seed": -1}),
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "seed" in response.data["detail"]
+
     def test_winrate_bad_device_returns_400(self, api_client: APIClient) -> None:
         response = api_client.post(
             "/api/winrate/",
