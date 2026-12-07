@@ -42,6 +42,7 @@ from lucidtree.go.exceptions import (
     InvalidCoordinateError,
 )
 from lucidtree.go.player import Player
+from lucidtree.gtp.endgame import classify_points
 
 if TYPE_CHECKING:
     import torch
@@ -137,6 +138,15 @@ def _is_own_eye(board: Board, row: int, col: int, color: int) -> bool:
     return True
 
 
+@dataclass
+class _Ranking:
+    """How a search ranked the root moves: visits (or policy), prior, legality."""
+
+    weights: np.ndarray
+    prior: np.ndarray
+    legal: np.ndarray
+
+
 class RandomPicker:
     """
     Plays a uniformly random legal move that does not fill its own eye, and
@@ -172,7 +182,12 @@ class NetworkPicker:
       taking the best one, so that two deterministic engines do not replay the
       same game every time;
     - it resigns once the chosen move's winrate has stayed below
-      `resign_threshold` for `resign_consecutive` of its own moves in a row.
+      `resign_threshold` for `resign_consecutive` of its own moves in a row;
+    - with `pass_when_settled`, it passes instead of playing a pointless move
+      (filling its own settled territory, or a hopeless move inside the
+      opponent's), unless a meaningful move got at least
+      `min_meaningful_share` of the chosen move's visits, in which case it
+      plays that. See :mod:`lucidtree.gtp.endgame`.
     """
 
     def __init__(
@@ -186,6 +201,8 @@ class NetworkPicker:
         randomize_moves: int = 0,
         resign_threshold: float = 0.0,
         resign_consecutive: int = 3,
+        pass_when_settled: bool = False,
+        min_meaningful_share: float = 0.25,
         seed: int | None = None,
     ) -> None:
         if algo not in ("mcts", "nn"):
@@ -198,15 +215,19 @@ class NetworkPicker:
         self.randomize_moves = randomize_moves
         self.resign_threshold = resign_threshold
         self.resign_consecutive = resign_consecutive
+        self.pass_when_settled = pass_when_settled
+        self.min_meaningful_share = min_meaningful_share
         self.rng = np.random.default_rng(seed)
         self._low_winrate_streak = 0
 
     def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
         sample = len(board.get_all_moves()) < self.randomize_moves
         if self.algo == "mcts":
-            index, winrate = self._pick_mcts(board, komi, rules, sample)
+            index, winrate, ranking = self._pick_mcts(board, komi, rules, sample)
         else:
-            index, winrate = self._pick_nn(board, sample)
+            index, winrate, ranking = self._pick_nn(board, sample)
+        if self.pass_when_settled and index != PASS_INDEX:
+            index = self._avoid_pointless(board, ranking, index)
 
         if winrate < self.resign_threshold:
             self._low_winrate_streak += 1
@@ -227,6 +248,43 @@ class NetworkPicker:
         """Forget per-game state (called on clear_board)."""
         self._low_winrate_streak = 0
 
+    def _avoid_pointless(self, board: Board, ranking: _Ranking, index: int) -> int:
+        """
+        Keep `index` unless it is pointless (see :mod:`lucidtree.gtp.endgame`).
+        Otherwise play, in order of preference: the ordinary move with the most
+        weight (visits, then prior); an invasion of a settled opponent region
+        that got `min_meaningful_share` of `index`'s weight; else pass.
+        """
+        color = board.get_current_player().get_color()
+        classes = classify_points(board, color)
+        if index_to_row_col(index) not in classes.pointless:
+            return index
+
+        weights, prior, legal = ranking.weights, ranking.prior, ranking.legal
+        excluded = np.zeros(weights.size, dtype=np.bool_)
+        excluded[PASS_INDEX] = True
+        invasion = np.zeros(weights.size, dtype=np.bool_)
+        for point in classes.pointless:
+            excluded[row_col_to_index(*point)] = True
+        for point in classes.invasion:
+            invasion[row_col_to_index(*point)] = True
+
+        ordinary = legal & ~excluded & ~invasion
+        if ordinary.any():
+            # Lexicographic (visits, prior): the prior only breaks ties, which
+            # matters when the search put no visits on any ordinary move.
+            score = np.where(ordinary, weights * 2.0 + prior, -1.0)
+            return int(np.argmax(score))
+
+        invading = np.where(legal & invasion, weights, 0.0)
+        best = int(np.argmax(invading))
+        if (
+            invading[best] > 0.0
+            and invading[best] >= self.min_meaningful_share * weights[index]
+        ):
+            return best
+        return PASS_INDEX
+
     def _choose(self, weights: np.ndarray, sample: bool) -> int:
         if sample and weights.sum() > 0:
             return int(self.rng.choice(weights.size, p=weights / weights.sum()))
@@ -234,7 +292,7 @@ class NetworkPicker:
 
     def _pick_mcts(
         self, board: Board, komi: float, rules: str, sample: bool
-    ) -> tuple[int, float]:
+    ) -> tuple[int, float, _Ranking]:
         from lucidtree.mcts.search import MCTS
 
         mcts = MCTS(model=self.model, device=self.device)
@@ -253,9 +311,9 @@ class NetworkPicker:
         index = self._choose(visits, sample)
         # root.W is from the root player's point of view (see MCTS._backup).
         q = root.Q(index) if root.N[index] > 0 else 0.0
-        return index, (q + 1.0) / 2.0
+        return index, (q + 1.0) / 2.0, _Ranking(visits, root.P, root.legal_mask)
 
-    def _pick_nn(self, board: Board, sample: bool) -> tuple[int, float]:
+    def _pick_nn(self, board: Board, sample: bool) -> tuple[int, float, _Ranking]:
         import torch
 
         from lucidtree.nn.agent import get_policy_value
@@ -273,7 +331,8 @@ class NetworkPicker:
         probs = np.where(legal, probs, 0.0)
         if probs.sum() == 0:
             probs = legal.astype(np.float64)
-        return self._choose(probs, sample), (value + 1.0) / 2.0
+        index = self._choose(probs, sample)
+        return index, (value + 1.0) / 2.0, _Ranking(probs, probs, legal)
 
 
 class GtpEngine:
@@ -463,6 +522,7 @@ def build_picker(
     resign_threshold: float,
     resign_consecutive: int,
     seed: int | None,
+    pass_when_settled: bool = False,
 ) -> MovePicker:
     """
     Build the picker for the command-line options. `model` is a path to a
@@ -491,5 +551,6 @@ def build_picker(
         randomize_moves=randomize_moves,
         resign_threshold=resign_threshold,
         resign_consecutive=resign_consecutive,
+        pass_when_settled=pass_when_settled,
         seed=seed,
     )

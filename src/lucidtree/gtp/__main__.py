@@ -69,6 +69,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=3,
         help="own moves in a row below the threshold before resigning (default: 3)",
     )
+    parser.add_argument(
+        "--pass-when-settled",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="pass instead of filling settled territory, so games end with two "
+        "passes like human games (default: on; --no-pass-when-settled restores "
+        "the raw search choice)",
+    )
     parser.add_argument("--komi", type=float, default=KOMI)
     parser.add_argument(
         "--rules",
@@ -97,6 +105,7 @@ def main(argv: list[str] | None = None) -> None:
         resign_threshold=args.resign_threshold,
         resign_consecutive=args.resign_consecutive,
         seed=args.seed,
+        pass_when_settled=args.pass_when_settled,
     )
     GtpEngine(picker, komi=args.komi, rules=args.rules).run()
 
