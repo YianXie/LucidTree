@@ -175,6 +175,7 @@ class WinrateRequestSerializer(serializers.Serializer):
         _check_choice(value, "device", DEVICE_CHOICES)
         if value.get("device") == "cuda" and not torch.cuda.is_available():
             raise serializers.ValidationError("device 'cuda' is not available.")
+        _check_model_name(value)
         return value
 
 

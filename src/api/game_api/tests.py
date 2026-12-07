@@ -455,7 +455,13 @@ class TestParamValidation:
 
     @pytest.mark.parametrize(
         "params",
-        [{"device": "foo"}, {"temperature": "abc"}, {"temperature": -1}],
+        [
+            {"device": "foo"},
+            {"temperature": "abc"},
+            {"temperature": -1},
+            {"model": "../v1"},
+            {"model": 2},
+        ],
     )
     def test_bad_winrate_params_rejected(self, params: dict[str, Any]) -> None:
         s = WinrateRequestSerializer(data={"moves": [], "params": params})
@@ -495,6 +501,68 @@ class TestParamValidation:
             format="json",
         )
         assert response.status_code == 400
+
+    @patch(
+        "lucidtree.engine.analysis.load_model",
+        side_effect=FileNotFoundError("Model file not found: 'v9.pt'."),
+    )
+    def test_winrate_unknown_model_returns_400(
+        self, _load: Any, api_client: APIClient
+    ) -> None:
+        response = api_client.post(
+            "/api/winrate/",
+            {"moves": [["B", "D4"]], "params": {"model": "v9"}},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "'v9' is not available" in response.data["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Model selection: /api/models/ and params.model on /winrate/
+# ---------------------------------------------------------------------------
+
+
+class TestModelSelection:
+    def test_models_lists_checkpoints(
+        self, tmp_path: Any, api_client: APIClient
+    ) -> None:
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        for name in ("v2.pt", "v1.pt", ".hidden.pt", "notes.txt"):
+            (models_dir / name).write_bytes(b"")
+        with patch("lucidtree.nn.agent.root", tmp_path):
+            response = api_client.get("/api/models/")
+        assert response.status_code == 200
+        assert response.data == {"models": ["v1", "v2"], "default": "v1"}
+
+    def test_models_empty_without_directory(
+        self, tmp_path: Any, api_client: APIClient
+    ) -> None:
+        with patch("lucidtree.nn.agent.root", tmp_path):
+            response = api_client.get("/api/models/")
+        assert response.data == {"models": [], "default": "v1"}
+
+    @pytest.mark.parametrize(
+        ("params", "expected"), [({"model": "v2"}, "v2"), ({}, "v1")]
+    )
+    @patch("api.game_api.services.generate_winrate", return_value=[])
+    @patch("lucidtree.engine.analysis.load_model")
+    def test_winrate_uses_requested_model(
+        self,
+        mock_load: Any,
+        _winrate: Any,
+        params: dict[str, Any],
+        expected: str,
+        api_client: APIClient,
+    ) -> None:
+        response = api_client.post(
+            "/api/winrate/",
+            {"moves": [["B", "D4"]], "params": params},
+            format="json",
+        )
+        assert response.status_code == 200
+        assert mock_load.call_args.kwargs["model"] == expected
 
 
 class TestModelNameResolution:

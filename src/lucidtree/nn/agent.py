@@ -26,6 +26,9 @@ root = get_project_root()
 # A checkpoint *name* (as opposed to a Path) is a bare file stem under models/.
 MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
 
+# The checkpoint used when a request (or load_model) names no model.
+DEFAULT_MODEL_NAME = "v1"
+
 
 def model_path_for_name(name: str) -> Path:
     """
@@ -47,6 +50,24 @@ def model_path_for_name(name: str) -> Path:
     if not MODEL_NAME_PATTERN.fullmatch(name) or path.parent != models_dir:
         raise ValueError(f"Invalid model name: {name!r}")
     return path
+
+
+def available_model_names() -> list[str]:
+    """
+    List the checkpoints a request can name: models/<name>.pt for every
+    valid name, sorted.
+
+    Returns:
+        list[str]: the checkpoint names, e.g. ["v1", "v2"]
+    """
+    models_dir = root / "models"
+    if not models_dir.is_dir():
+        return []
+    return sorted(
+        path.stem
+        for path in models_dir.glob("*.pt")
+        if path.is_file() and MODEL_NAME_PATTERN.fullmatch(path.stem)
+    )
 
 
 # Loaded checkpoints, keyed by (resolved path, mtime_ns, size, device). The key
@@ -99,7 +120,7 @@ def load_model(
     elif isinstance(model, str):
         path = model_path_for_name(model)
     else:
-        path = root / "models/v1.pt"
+        path = model_path_for_name(DEFAULT_MODEL_NAME)
 
     if not path.exists():
         raise FileNotFoundError(
