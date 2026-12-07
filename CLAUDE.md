@@ -219,7 +219,10 @@ MCTS specifics worth knowing before touching it:
 `engine.GtpEngine` is the protocol loop; move choice is a `MovePicker` (`NetworkPicker` wraps
 the unmodified `MCTS`/policy head, `RandomPicker` is a network-free baseline). Sampling the first
 moves (`--randomize-moves`) and resigning happen in the picker, outside the search, so the
-golden master is unaffected. `match.py` imports no torch: it runs engines as subprocesses,
+golden master is unaffected. So is passing: the search never visits pass once a side is
+winning (`Node.Q` = 0 for unvisited actions), so `NetworkPicker(pass_when_settled=True)` (GTP
+default, `--no-pass-when-settled` = off) swaps a choice that fills settled territory
+(`endgame.classify_points`) for the best ordinary move, a well-visited invasion, or a pass. `match.py` imports no torch: it runs engines as subprocesses,
 keeps the authoritative game record on its own `Board` (illegal move or genmove error =
 forfeit, other engine failures = void), scores with an optional referee's `final_score`
 (else the naive count), and reports Elo with a 95% CI. Engine default rules are `chinese`.
