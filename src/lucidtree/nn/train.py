@@ -1,7 +1,10 @@
 """
 Supervised training on precomputed shards.
 
-    # v2 (recommended): residual net on the v2 planes, cosine LR schedule
+    # v3 (recommended): the v2 network trained on pro + KataGo kata1 shards
+    uv run python -m lucidtree.nn.train --arch v3 --epochs 5
+
+    # v2: residual net on the v2 planes, pro games only, cosine LR schedule
     uv run python -m lucidtree.nn.train --arch v2 --epochs 20
 
     # v1, as before (resume from models/v1.pt with --resume)
@@ -235,6 +238,7 @@ ARCH_DEFAULTS: dict[str, dict[str, Any]] = {
         "lr": 2.8e-4,
         "schedule": "constant",
         "warmup_steps": 0,
+        "epochs": 10,
     },
     "v2": {
         "data": "data/processed_v2",
@@ -242,6 +246,17 @@ ARCH_DEFAULTS: dict[str, dict[str, Any]] = {
         "lr": 1e-3,
         "schedule": "cosine",
         "warmup_steps": 1000,
+        "epochs": 10,
+    },
+    # v3 = the v2 network (same architecture and planes) trained on the combined
+    # pro + KataGo kata1 shards; ~7x more positions, so fewer epochs.
+    "v3": {
+        "data": "data/processed_v3",
+        "out": "models/v3.pt",
+        "lr": 1e-3,
+        "schedule": "cosine",
+        "warmup_steps": 1000,
+        "epochs": 5,
     },
 }
 
@@ -250,24 +265,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m lucidtree.nn.train", description="Train a LucidTree network."
     )
-    parser.add_argument("--arch", choices=("v1", "v2"), default="v1")
+    parser.add_argument(
+        "--arch",
+        choices=tuple(ARCH_DEFAULTS),
+        default="v1",
+        help="model version: v1 (plain CNN), v2 (ResNet, pro games), "
+        "v3 (v2 network on pro + kata1 data); see MODEL_VERSIONS.md",
+    )
     parser.add_argument(
         "--data",
         type=Path,
         default=None,
         help="shard directory with train/val/test (v1: data/processed_v1, "
-        "v2: data/processed_v2)",
+        "v2: data/processed_v2, v3: data/processed_v3)",
     )
     parser.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="best-checkpoint path (v1: models/v1.pt, v2: models/v2.pt)",
+        help="best-checkpoint path (v1: models/v1.pt, v2: models/v2.pt, "
+        "v3: models/v3.pt)",
     )
     parser.add_argument(
         "--resume", action="store_true", help="continue from the --out checkpoint"
     )
-    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument(
+        "--epochs", type=int, default=None, help="default: 10 (v1, v2), 5 (v3)"
+    )
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--grad-accum", type=int, default=1)
     parser.add_argument("--lr", type=float, default=None, help="peak learning rate")
@@ -480,7 +504,7 @@ def main(argv: list[str] | None = None) -> None:
         len(val_dataset),
         len(test_dataset),
     )
-    if args.arch == "v2":
+    if args.arch != "v1":
         logger.info(
             "Value target %s (mix %.2f) | value head trained on komi %s-%s",
             args.value_target,

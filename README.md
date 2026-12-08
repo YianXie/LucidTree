@@ -449,7 +449,7 @@ If there are any issues while developing, feel free to create an issue under the
 
 Happy developing!
 
-## Training the v2 Network
+## Training the v2 / v3 Network
 
 v2 is a residual network with global pooling, trained on 18 input planes (stones, liberties, the last 6 moves, ko, side to move) with all 8 board symmetries applied on the fly. It trains on CUDA, Apple-silicon GPUs (MPS) or CPU.
 
@@ -470,12 +470,14 @@ uv run python -m scripts.match \
     --name-a v2 --name-b v1 --games 100 --parallel 8 --openings data/raw/sgf
 ```
 
-**KataGo self-play data.** `--input` takes several directories, so the pro games and the kata1 self-play archives from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (extract the daily `YYYY-MM-DDsgfs.tar.bz2` files) can go into one shard set:
+**v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`). `--input` takes several directories, so both go into one shard set:
 
 ```bash
-uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 data/raw/kata1/sgf --output data/processed_mix
-uv run python -m lucidtree.nn.train --arch v2 --data data/processed_mix --epochs 20
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
+uv run python -m lucidtree.nn.train --arch v3 --epochs 5    # reads data/processed_v3, writes models/v3.pt
 ```
+
+`--arch v3` uses the v2 architecture and schedule, with defaults of `data/processed_v3`, `models/v3.pt` and 5 epochs (the data is about 7× larger). See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each version.
 
 kata1 games keep only the positions KataGo trains on and record its search evaluation for each. The value head then learns `--value-target mix` (half game result, half search value; also `outcome` or `search`), and, for KataGo games, only on positions with komi in `--value-komi-range` (default 7.0–7.5, since the network has no komi input). Pro games always train the value head (`--mask-pro-komi` masks them too). The policy learns from every position. The log reports the share of value-masked positions.
 
