@@ -50,8 +50,9 @@ uv run python -m scripts.collect_positions --bench 1,2,4,6,8
 
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
-uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 data/raw/kata1/sgf --output data/processed_mix
+uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
 uv run python -m lucidtree.nn.train --arch v2 --epochs 20          # writes models/v2.pt
+uv run python -m lucidtree.nn.train --arch v3 --epochs 5           # v2 net on pro + kata1, writes models/v3.pt
 uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
 
 # GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
@@ -109,6 +110,7 @@ data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints, v1.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
 logs/             # dataset.log, training.log (gitignored)
+MODEL_VERSIONS.md # what changed in each model version (v1, v2, v3, ...)
 render-build.sh   # Render deploy build: collectstatic, migrate, download checkpoint
 ```
 
@@ -124,7 +126,10 @@ render-build.sh   # Render deploy build: collectstatic, migrate, download checkp
 side-to-play (all-ones plane when black), last move, ko point. It encodes only the current
 position — there is no move history stack.
 
-**v2** (`ResNetPolicyValueNetwork`, `--arch v2`): stem + 6 residual blocks × 128 channels
+Model versions and what changed between them are logged in `MODEL_VERSIONS.md`: add an entry
+(data, architecture, training settings, results) for every new checkpoint version.
+
+**v2** (`ResNetPolicyValueNetwork`, `--arch v2`; `--arch v3` is the same network on more data): stem + 6 residual blocks × 128 channels
 (BatchNorm), KataGo-style global-pooling bias in every 3rd block and in the policy head, pooled
 (not flattened) value head; ~1.3× a v1 evaluation on CPU. Its 18 planes (`features_v2.py`) are
 own/opponent stones, empty, ones, own/opp groups with 1/2/3+ liberties, ko, the last 6 moves,
@@ -157,7 +162,8 @@ out of the value loss (normalized by the unmasked count) while the policy trains
 
 `train.py` is a CLI (`--help`): per-arch defaults (v1: constant 2.8e-4, `data/processed_v1`,
 `models/v1.pt`; v2: peak 1e-3, 1000 warmup steps, cosine to 2%, `data/processed_v2`,
-`models/v2.pt`), `--device auto` (CUDA > MPS > CPU), `--amp` (fp16 on CUDA, bf16 on MPS; off by
+`models/v2.pt`; v3: v2's network and schedule on `data/processed_v3` (pro + kata1), `models/v3.pt`,
+5 epochs; v1/v2 default to 10 epochs), `--device auto` (CUDA > MPS > CPU), `--amp` (fp16 on CUDA, bf16 on MPS; off by
 default except CUDA). It only resumes with `--resume`, and refuses a checkpoint whose
 `model_config` differs.
 `PackedPolicyValueDataset.__getitems__` returns whole collated batches (vectorized unpack +
