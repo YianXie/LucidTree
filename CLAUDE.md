@@ -40,14 +40,6 @@ uv run python -m api.manage migrate
 # Validates the file and exits non-zero on a bad download (fails the Render build).
 uv run python -m scripts.download_checkpoint
 
-# MCTS throughput benchmark (CPU, single-threaded)
-uv run python bench_throughput.py            # sweeps N = 256/1024/4096/16384
-uv run python bench_throughput.py 16384      # single budget
-
-# Multi-process position collection for the scaling study
-uv run python -m scripts.collect_positions --positions 40 --workers 6
-uv run python -m scripts.collect_positions --bench 1,2,4,6,8
-
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
@@ -105,7 +97,7 @@ src/
     common/       # Shared exceptions and request-parsing utilities
 tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
-scripts/          # ci-local.sh, download_checkpoint.py, collect_positions.py, match.py
+scripts/          # ci-local.sh, download_checkpoint.py, match.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints, v1.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots

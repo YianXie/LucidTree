@@ -43,7 +43,15 @@ from lucidtree.nn.model import (
 )
 from lucidtree.nn.train import build_training_model, make_scheduler, parse_args
 from lucidtree.nn.train import main as train_main
-from scripts.collect_positions import SPREAD_POINTS
+
+# 121 pairwise non-adjacent points: three interleaved lattices of stride 3.
+# Stones on these points never capture, so every prefix is a legal position.
+SPREAD_POINTS: list[tuple[int, int]] = [
+    (row, col)
+    for offset in (0, 1, 2)
+    for row in range(offset, BOARD_SIZE, 3)
+    for col in range(offset, BOARD_SIZE, 3)
+]
 
 
 def play(board: Board, *moves: tuple[int, tuple[int, int]]) -> Board:
