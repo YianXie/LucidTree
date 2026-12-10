@@ -14,7 +14,7 @@ An implementation of Go AI with Neural Network and Monte Carlo Tree Search, simi
 
 ## Data and Model Download
 
-- Raw SGFs and processed shards: [YianXie/LucidTree-Dataset](https://huggingface.co/datasets/YianXie/LucidTree-Dataset) on Hugging Face
+- Raw SGFs and processed shards: [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree) on Hugging Face
 - `.pt` checkpoints (v1, v2) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
 
 A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
@@ -55,19 +55,19 @@ On Linux, `uv sync` installs the CPU-only PyTorch build. To train on an NVIDIA G
 
 The API reads them from the environment or from a `.env` file (`src/api/.env` is the usual place). [`src/api/.env.example`](src/api/.env.example) lists every one with its default:
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `ENVIRONMENT` | `production` | `development` turns on `DEBUG` and allows a missing `SECRET_KEY` |
-| `SECRET_KEY` | none | Django secret key; required unless `ENVIRONMENT=development` |
-| `LUCIDTREE_SERVICE_KEY` | empty (off) | Shared secret that lets LucidGo's backend skip the per-IP rate limit |
-| `LUCIDTREE_ANALYZE_RATE` / `LUCIDTREE_WINRATE_RATE` | `30/min` | Per-IP rate limits on `/analyze/` and `/winrate/` |
-| `LUCIDTREE_NUM_PROXIES` | `1` | Reverse proxies in front of the app, used to find the client IP |
-| `LUCIDTREE_MAX_NUM_SIMULATIONS` | `5000` | Cap on MCTS `num_simulations` |
-| `LUCIDTREE_MAX_MINIMAX_DEPTH` | `3` | Cap on minimax `depth` |
-| `LUCIDTREE_MAX_TOP_MOVES` | `20` | Cap on `include_top_moves` |
-| `LUCIDTREE_MAX_MOVES` | `1000` | Cap on the length of the move list |
-| `LUCIDTREE_REQUEST_TIME_BUDGET_MS` | `20000` | Wall-clock budget per `/analyze/` request (keep it under gunicorn's 30 s timeout) |
-| `SECURE_SSL_REDIRECT` / `SECURE_HSTS_SECONDS` | `true` / `31536000` | HTTPS hardening, production only |
+| Variable                                            | Default             | Purpose                                                                           |
+| --------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `ENVIRONMENT`                                       | `production`        | `development` turns on `DEBUG` and allows a missing `SECRET_KEY`                  |
+| `SECRET_KEY`                                        | none                | Django secret key; required unless `ENVIRONMENT=development`                      |
+| `LUCIDTREE_SERVICE_KEY`                             | empty (off)         | Shared secret that lets LucidGo's backend skip the per-IP rate limit              |
+| `LUCIDTREE_ANALYZE_RATE` / `LUCIDTREE_WINRATE_RATE` | `30/min`            | Per-IP rate limits on `/analyze/` and `/winrate/`                                 |
+| `LUCIDTREE_NUM_PROXIES`                             | `1`                 | Reverse proxies in front of the app, used to find the client IP                   |
+| `LUCIDTREE_MAX_NUM_SIMULATIONS`                     | `5000`              | Cap on MCTS `num_simulations`                                                     |
+| `LUCIDTREE_MAX_MINIMAX_DEPTH`                       | `3`                 | Cap on minimax `depth`                                                            |
+| `LUCIDTREE_MAX_TOP_MOVES`                           | `20`                | Cap on `include_top_moves`                                                        |
+| `LUCIDTREE_MAX_MOVES`                               | `1000`              | Cap on the length of the move list                                                |
+| `LUCIDTREE_REQUEST_TIME_BUDGET_MS`                  | `20000`             | Wall-clock budget per `/analyze/` request (keep it under gunicorn's 30 s timeout) |
+| `SECURE_SSL_REDIRECT` / `SECURE_HSTS_SECONDS`       | `true` / `31536000` | HTTPS hardening, production only                                                  |
 
 ### Everyday commands
 
@@ -108,12 +108,12 @@ If something doesn't work, please [open an issue](https://github.com/YianXie/Luc
 
 The Django REST Framework API lives in `src/api/`. Start it with `make runserver` (port 9000). All endpoints are unauthenticated.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/health/` | Health check; 503 when the checkpoint is missing or doesn't load |
-| GET | `/api/models/` | Checkpoints on the server, i.e. the values `params.model` accepts |
-| POST | `/api/analyze/` | Top moves, winrates and policy for a position |
-| POST | `/api/winrate/` | Winrate after every move of a game |
+| Method | Path            | Purpose                                                           |
+| ------ | --------------- | ----------------------------------------------------------------- |
+| GET    | `/api/health/`  | Health check; 503 when the checkpoint is missing or doesn't load  |
+| GET    | `/api/models/`  | Checkpoints on the server, i.e. the values `params.model` accepts |
+| POST   | `/api/analyze/` | Top moves, winrates and policy for a position                     |
+| POST   | `/api/winrate/` | Winrate after every move of a game                                |
 
 Notes on `/analyze/`:
 
@@ -219,7 +219,7 @@ Notes on `/analyze/`:
 
 v2 is a residual network with global pooling, trained on 18 input planes (stones, liberties, the last 6 moves, ko, side to move) with all 8 board symmetries applied on the fly. It trains on CUDA, Apple-silicon GPUs (MPS) or CPU.
 
-The raw SGFs (pro games and KataGo kata1 games) and the prebuilt v1–v3 shards are in [YianXie/LucidTree-Dataset](https://huggingface.co/datasets/YianXie/LucidTree-Dataset); its dataset card shows how to unpack them into `data/`.
+The raw SGFs (pro games and KataGo kata1 games) and the prebuilt v1–v3 shards are in [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree); its dataset card shows how to unpack them into `data/`.
 
 ```bash
 # 1. Build filtered, compact v2 shards from the raw SGFs (uses most CPU cores)
@@ -244,7 +244,7 @@ The full training log is in [logs/v2-training.log](logs/v2-training.log): per-ep
 
 ![v2 training curves: loss and validation accuracy against training positions seen](figures/v2-training.png)
 
-**v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`; the 22 days used for v3 are also in the [dataset repo](https://huggingface.co/datasets/YianXie/LucidTree-Dataset)). `--input` takes several directories, so both go into one shard set:
+**v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`; the 22 days used for v3 are also in the [dataset repo](https://huggingface.co/datasets/YianXie/LucidTree)). `--input` takes several directories, so both go into one shard set:
 
 ```bash
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
