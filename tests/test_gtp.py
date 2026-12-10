@@ -21,7 +21,9 @@ from lucidtree.gtp.engine import (
     RandomPicker,
 )
 from lucidtree.gtp.match import (
+    EngineError,
     GameResult,
+    GtpClient,
     MatchConfig,
     estimate_elo,
     load_openings,
@@ -319,5 +321,21 @@ def test_run_match_end_to_end(tmp_path: Path) -> None:
     assert [r.index for r in summary.results] == [0, 1, 2, 3]
     assert {r.black for r in summary.results} == {"r1", "r2"}
     assert all(r.reason == "max_moves" for r in summary.results)
+    assert summary.capped_games == 4
     assert len(list((tmp_path / "sgf").glob("*.sgf"))) == 4
     assert len((tmp_path / "results.jsonl").read_text().splitlines()) == 4
+
+
+def test_timed_out_engine_is_killed_not_reused() -> None:
+    # Reads commands but never answers: a late reply must not be read as the
+    # answer to a later command, so the client kills the engine.
+    command = (
+        f'{sys.executable} -c "import sys, time\nfor _ in sys.stdin: time.sleep(60)"'
+    )
+    client = GtpClient(command, name="slow", timeout=0.5)
+    try:
+        with pytest.raises(EngineError, match="timed out"):
+            client.send("genmove b")
+        assert not client.alive
+    finally:
+        client.close()

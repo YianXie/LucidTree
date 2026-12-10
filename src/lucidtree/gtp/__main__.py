@@ -77,6 +77,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "passes like human games (default: on; --no-pass-when-settled restores "
         "the raw search choice)",
     )
+    parser.add_argument(
+        "--avoid-repetition",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="never recreate an earlier board position (positional superko), "
+        "so capture cycles cannot run a game to the move cap (default: on)",
+    )
+    parser.add_argument(
+        "--max-ko-captures",
+        type=int,
+        default=8,
+        help="stop retaking a ko once it has seen this many captures, so games "
+        "end instead of cycling through several kos; 0 = no limit (default: 8)",
+    )
     parser.add_argument("--komi", type=float, default=KOMI)
     parser.add_argument(
         "--rules",
@@ -106,6 +120,8 @@ def main(argv: list[str] | None = None) -> None:
         resign_consecutive=args.resign_consecutive,
         seed=args.seed,
         pass_when_settled=args.pass_when_settled,
+        avoid_repetition=args.avoid_repetition,
+        max_ko_captures=args.max_ko_captures,
     )
     GtpEngine(picker, komi=args.komi, rules=args.rules).run()
 

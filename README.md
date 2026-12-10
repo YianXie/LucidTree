@@ -281,6 +281,8 @@ uv run python -m scripts.match \
 - An illegal move or a failed `genmove` forfeits the game. A game an engine breaks in any other way is void and left out of the Elo.
 - The Elo is A minus B with a 95% confidence interval. Expect roughly ±70 Elo after 100 games near an even score, so small changes need a few hundred games.
 - LucidTree engines pass once their best move would only fill settled territory (`lucidtree/gtp/endgame.py`), so games end with two passes and a believable score; `--no-pass-when-settled` turns this off.
+- They also avoid capture cycles, which otherwise run games to `--max-moves`: they never recreate an earlier board position (`--no-avoid-repetition` = off) and stop retaking a ko after it has seen `--max-ko-captures` captures (default 8, 0 = no limit). The summary counts how games ended and warns about any that hit the move cap.
+- An engine that times out (`--timeout`) forfeits that game and is restarted, so its late answer cannot shift later games.
 - `--resign-threshold 0.05` on LucidTree engines shortens lost games a lot. Use `--threads 1` when running several games in parallel.
 
 ## Tests

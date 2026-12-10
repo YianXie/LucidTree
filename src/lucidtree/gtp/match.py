@@ -91,14 +91,26 @@ class GtpClient:
             self._lines.put(line)
         self._lines.put(None)  # EOF
 
+    @property
+    def alive(self) -> bool:
+        """False once the process has exited or been killed after a timeout."""
+        return self._process.poll() is None
+
+    def _timed_out(self) -> EngineError:
+        # A late answer would be read as the reply to the next command and
+        # shift every response after it, so a timed-out engine is not reused.
+        self._process.kill()
+        self._process.wait()
+        return EngineError(f"{self.name}: timed out after {self.timeout:g}s")
+
     def _readline(self, deadline: float) -> str:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise EngineError(f"{self.name}: timed out")
+            raise self._timed_out()
         try:
             line = self._lines.get(timeout=remaining)
         except queue.Empty:
-            raise EngineError(f"{self.name}: timed out") from None
+            raise self._timed_out() from None
         if line is None:
             raise EngineError(f"{self.name}: engine exited")
         return line
@@ -475,6 +487,7 @@ class MatchSummary:
     black_wins: int
     void_games: int
     duplicate_games: int
+    capped_games: int = 0  # stopped at max_moves instead of ending normally
 
 
 def schedule(config: MatchConfig) -> list[tuple[int, bool, list[ColoredMove]]]:
@@ -553,9 +566,10 @@ def run_match(
                     referee=ref,
                 )
                 if result.error:
-                    # Restart any engine whose process died.
+                    # Restart any engine whose process died or was killed
+                    # after a timeout.
                     for key, client in clients.items():
-                        if client is not None and client._process.poll() is not None:
+                        if client is not None and not client.alive:
                             client.close()
                             clients[key] = None
                 with lock:
@@ -593,6 +607,7 @@ def run_match(
         black_wins=sum(1 for r in results if r.winner == "B"),
         void_games=sum(1 for r in results if r.reason == "error"),
         duplicate_games=len(digests) - len(set(digests)),
+        capped_games=sum(1 for r in results if r.reason == "max_moves"),
     )
 
 

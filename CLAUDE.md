@@ -224,9 +224,14 @@ moves (`--randomize-moves`) and resigning happen in the picker, outside the sear
 golden master is unaffected. So is passing: the search never visits pass once a side is
 winning (`Node.Q` = 0 for unvisited actions), so `NetworkPicker(pass_when_settled=True)` (GTP
 default, `--no-pass-when-settled` = off) swaps a choice that fills settled territory
-(`endgame.classify_points`) for the best ordinary move, a well-visited invasion, or a pass. `match.py` imports no torch: it runs engines as subprocesses,
+(`endgame.classify_points`) for the best ordinary move, a well-visited invasion, or a pass.
+Weak nets also cycle through two or three kos with new moves in between (no exact repetition),
+so `avoid_repetition` (positional superko, `--no-avoid-repetition`) and `max_ko_captures` (GTP
+default 8, 0 = off; counts one-stone captures per point pair) swap such a move for the next best
+or a pass. Without both, ~half of v3-vs-v2 games hit the 450-move cap. `match.py` imports no torch: it runs engines as subprocesses,
 keeps the authoritative game record on its own `Board` (illegal move or genmove error =
-forfeit, other engine failures = void), scores with an optional referee's `final_score`
+forfeit, other engine failures = void; a timed-out engine is killed and restarted, since its
+late reply would desync every later command), scores with an optional referee's `final_score`
 (else the naive count), and reports Elo with a 95% CI. Engine default rules are `chinese`.
 
 ### REST API (`src/api/`)
