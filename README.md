@@ -15,13 +15,14 @@ An implementation of Go AI with Neural Network and Monte Carlo Tree Search, simi
 ## Data and Model Download
 
 - Raw SGFs and processed shards: [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree) on Hugging Face
-- `.pt` checkpoints (v1, v2) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
+- `.pt` checkpoints (v1, v2, v3) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
 
 A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
 
 ```bash
 uv run python -m scripts.download_checkpoint               # models/v1.pt, the deployed model
 uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
+uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
 ```
 
 `data/`, `models/` and `logs/` are gitignored. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each model version.
@@ -252,6 +253,12 @@ uv run python -m lucidtree.nn.train --arch v3 --epochs 5    # reads data/process
 ```
 
 `--arch v3` uses the v2 architecture and schedule, with defaults of `data/processed_v3`, `models/v3.pt` and 5 epochs (the data is about 7× larger). See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each version.
+
+**The v3 run.** 5 epochs on the 28.9M training positions (pro + kata1; about 145M positions seen, batch 256, ~41 h on an Apple-silicon GPU) reached 46.5% top-1 and 79.2% top-5 move accuracy on the test set (test loss 2.527). Validation loss was still falling at the end (2.524, down from 2.543 after epoch 4), unlike v2's, which levelled off. The validation and test sets mix pro and kata1 positions, so these accuracies are not comparable with v2's pro-only numbers. Comparing the two needs v3 evaluated on v2's pro test set, or a `scripts.match` game between them.
+
+The full training log is in [logs/v3-training.log](logs/v3-training.log): per-epoch losses and accuracies, plus throughput and the value-masked share every 200 batches.
+
+![v3 training curves: loss and validation accuracy against training positions seen](figures/v3-training.png)
 
 kata1 games keep only the positions KataGo trains on and record its search evaluation for each. The value head then learns `--value-target mix` (half game result, half search value; also `outcome` or `search`), and, for KataGo games, only on positions with komi in `--value-komi-range` (default 7.0–7.5, since the network has no komi input). Pro games always train the value head (`--mask-pro-komi` masks them too). The policy learns from every position. The log reports the share of value-masked positions.
 

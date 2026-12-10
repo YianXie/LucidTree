@@ -81,7 +81,7 @@ def test_main_exits_non_zero_on_failure() -> None:
         assert dl.main([]) == 1
 
 
-@pytest.mark.parametrize("name", ["v1", "v2"])
+@pytest.mark.parametrize("name", ["v1", "v2", "v3"])
 def test_main_downloads_named_model_from_hugging_face(name: str) -> None:
     with patch.object(dl, "download_checkpoint") as download:
         assert dl.main(["--model", name]) == 0

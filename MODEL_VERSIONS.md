@@ -32,7 +32,14 @@ and the LR schedule are v2's, so a v3 checkpoint's `model_config` says `"arch": 
   (`--value-komi-range`). That's about 8M of the 25M kata1 train positions. The policy learns
   from every position. Pro positions always train the value head.
 - **Epochs.** 5 by default instead of 20, because each epoch is about 7× larger.
-- **Results:** not trained yet.
+- **Training.** 5 epochs at batch 256, about 145M positions seen, 40.7 h on an Apple-silicon
+  GPU (MPS) at ~1,040 positions/s. 58.9% of positions had their value target masked.
+- **Results (5 epochs):** test top-1 46.5%, top-5 79.2%, test loss 2.527 (best val loss 2.524,
+  at the last epoch). The val/test sets include kata1 positions, so these numbers are not
+  comparable with v2's pro-only 50.5% / 83.3%. Validation loss was still falling, so more epochs
+  may help. Pro-only accuracy and Elo not measured yet.
+  Curves: [figures/v3-training.png](figures/v3-training.png),
+  log: [logs/v3-training.log](logs/v3-training.log).
 
 PR: [#30](https://github.com/YianXie/LucidTree/pull/30) (kata1 converter and value-target options).
 

@@ -37,7 +37,7 @@ uv run python -m api.manage makemigrations
 uv run python -m api.manage migrate
 
 # Download a pretrained checkpoint from huggingface.co/YianXie/LucidTree into models/
-# (models/ is gitignored; default v1, `--model v2` for v2). Validates the file and exits
+# (models/ is gitignored; default v1, `--model v2` or `--model v3` for the others). Validates the file and exits
 # non-zero on a bad download (fails the Render build).
 uv run python -m scripts.download_checkpoint
 
