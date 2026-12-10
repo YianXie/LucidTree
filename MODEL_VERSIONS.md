@@ -37,7 +37,12 @@ and the LR schedule are v2's, so a v3 checkpoint's `model_config` says `"arch": 
 - **Results (5 epochs):** test top-1 46.5%, top-5 79.2%, test loss 2.527 (best val loss 2.524,
   at the last epoch). The val/test sets include kata1 positions, so these numbers are not
   comparable with v2's pro-only 50.5% / 83.3%. Validation loss was still falling, so more epochs
-  may help. Pro-only accuracy and Elo not measured yet.
+  may help. Pro-only accuracy not measured yet.
+- **Strength: +315 Elo over v2** (95% CI +232..+444): 86 wins, 0 draws, 14 losses in 100 games
+  (200 simulations each, paired 8-move pro openings, GnuGo referee). 96 games ended by
+  resignation, 4 by two passes; in those 4 the Homebrew GnuGo referee crashed and the naive
+  score (no dead-stone removal) decided them (v3 won 2). Even if all 4 went to v2, v3 leads 84–16.
+  v3 won 49/50 as White and 37/50 as Black.
   Curves: [figures/v3-training.png](figures/v3-training.png),
   log: [logs/v3-training.log](logs/v3-training.log).
 
