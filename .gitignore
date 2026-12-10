@@ -337,7 +337,8 @@ pyrightconfig.json
 *.pth
 
 ### Logs ###
-logs/
+logs/*
+!logs/v2-training.log
 
 ### Data ###
 data/
