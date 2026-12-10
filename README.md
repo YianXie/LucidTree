@@ -14,13 +14,14 @@ An implementation of Go AI with Neural Network and Monte Carlo Tree Search, simi
 
 ## Data and Model Download
 
-- Raw and processed datasets: [Google Drive](https://drive.google.com/drive/folders/1Brh3DSuQ2fcs2gPFlytn4BvrR4j-qWHK?usp=sharing)
-- `.pt` checkpoints: [Google Drive](https://drive.google.com/drive/folders/12OCXJz11Ely8U9kf6R822n4Apfg3QOef?usp=sharing)
+- Raw SGFs and processed shards: [YianXie/LucidTree-Dataset](https://huggingface.co/datasets/YianXie/LucidTree-Dataset) on Hugging Face
+- `.pt` checkpoints (v1, v2) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
 
-The deployed v1 checkpoint can also be fetched from the command line; it lands in `models/v1.pt` and is checked before it replaces anything:
+A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
 
 ```bash
-uv run python -m scripts.download_checkpoint
+uv run python -m scripts.download_checkpoint               # models/v1.pt, the deployed model
+uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
 ```
 
 `data/`, `models/` and `logs/` are gitignored. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each model version.
@@ -218,6 +219,8 @@ Notes on `/analyze/`:
 
 v2 is a residual network with global pooling, trained on 18 input planes (stones, liberties, the last 6 moves, ko, side to move) with all 8 board symmetries applied on the fly. It trains on CUDA, Apple-silicon GPUs (MPS) or CPU.
 
+The raw SGFs (pro games and KataGo kata1 games) and the prebuilt v1–v3 shards are in [YianXie/LucidTree-Dataset](https://huggingface.co/datasets/YianXie/LucidTree-Dataset); its dataset card shows how to unpack them into `data/`.
+
 ```bash
 # 1. Build filtered, compact v2 shards from the raw SGFs (uses most CPU cores)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
@@ -241,7 +244,7 @@ The full training log is in [logs/v2-training.log](logs/v2-training.log): per-ep
 
 ![v2 training curves: loss and validation accuracy against training positions seen](figures/v2-training.png)
 
-**v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`). `--input` takes several directories, so both go into one shard set:
+**v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`; the 22 days used for v3 are also in the [dataset repo](https://huggingface.co/datasets/YianXie/LucidTree-Dataset)). `--input` takes several directories, so both go into one shard set:
 
 ```bash
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
