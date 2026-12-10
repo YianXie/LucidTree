@@ -2,8 +2,9 @@
 Download a pretrained checkpoint from Hugging Face into models/<name>.pt.
 
 The checkpoints live in the model repo https://huggingface.co/YianXie/LucidTree.
-By default this fetches v1, the model the API serves; `--model v2` or
-`--model v3` fetches another version.
+By default this fetches the API's default model (the newest version, v3);
+`--model v1` etc. fetches another version, and `--all` fetches every one
+(the Render build does that, so requests that name an older model still work).
 
 The file is fetched to a temporary path, checked, and only then moved into
 place, so a failed or bogus download (for example an HTML error page) never
@@ -20,8 +21,10 @@ import urllib.request
 from pathlib import Path
 
 HF_REPO = "YianXie/LucidTree"
+# Oldest first. The default is always the newest version; it must match
+# lucidtree.nn.agent.DEFAULT_MODEL_NAME (tests check both).
 MODEL_NAMES = ("v1", "v2", "v3")
-DEFAULT_MODEL = "v1"
+DEFAULT_MODEL = MODEL_NAMES[-1]
 
 
 def checkpoint_url(name: str) -> str:
@@ -123,20 +126,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"Download a LucidTree checkpoint from huggingface.co/{HF_REPO}."
     )
-    parser.add_argument(
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument(
         "--model",
         choices=MODEL_NAMES,
         default=DEFAULT_MODEL,
         help=f"which checkpoint to fetch (default: {DEFAULT_MODEL}, the API's model)",
     )
+    which.add_argument(
+        "--all",
+        action="store_true",
+        help=f"fetch every checkpoint ({', '.join(MODEL_NAMES)})",
+    )
     args = parser.parse_args(argv)
-    dest = checkpoint_path(args.model)
-    try:
-        download_checkpoint(checkpoint_url(args.model), dest)
-    except Exception as e:
-        print(f"Checkpoint download failed: {e}", file=sys.stderr)
-        return 1
-    print(f"Downloaded checkpoint to {dest}")
+    for name in MODEL_NAMES if args.all else (args.model,):
+        dest = checkpoint_path(name)
+        try:
+            download_checkpoint(checkpoint_url(name), dest)
+        except Exception as e:
+            print(f"Checkpoint download failed ({name}): {e}", file=sys.stderr)
+            return 1
+        print(f"Downloaded checkpoint to {dest}")
     return 0
 
 

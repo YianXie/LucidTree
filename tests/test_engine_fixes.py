@@ -292,7 +292,7 @@ def test_unknown_model_for_policy_output_is_a_bad_request() -> None:
             )
 
 
-@pytest.mark.parametrize("params", [{}, {"model": "v1"}])
+@pytest.mark.parametrize("params", [{}, {"model": "v3"}])
 def test_missing_default_model_stays_a_server_error(params: dict[str, Any]) -> None:
     board, black = _board()
     with patch(

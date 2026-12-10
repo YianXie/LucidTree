@@ -104,7 +104,7 @@ def list_models() -> dict[str, Any]:
     The checkpoints this server can analyze with, for params.model
 
     Returns:
-        dict[str, Any]: {"models": [...names], "default": "v1"}
+        dict[str, Any]: {"models": [...names], "default": DEFAULT_MODEL_NAME}
     """
     return {"models": available_model_names(), "default": DEFAULT_MODEL_NAME}
 
@@ -117,7 +117,7 @@ def model_available() -> bool:
     stats the checkpoint file.
 
     Returns:
-        bool: True if models/v1.pt exists and loads, False otherwise
+        bool: True if the default checkpoint exists and loads, False otherwise
     """
     try:
         load_model()

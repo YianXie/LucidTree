@@ -22,5 +22,7 @@ uv run python -m api.manage collectstatic --no-input
 echo "Migrating database..."
 uv run python -m api.manage migrate --no-input
 
-echo "Downloading checkpoint..."
-uv run python -m scripts.download_checkpoint
+echo "Downloading checkpoints..."
+# Every published version: the API defaults to the newest, and requests that
+# name an older one (params.model) keep working.
+uv run python -m scripts.download_checkpoint --all

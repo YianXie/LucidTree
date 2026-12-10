@@ -89,3 +89,33 @@ def test_main_downloads_named_model_from_hugging_face(name: str) -> None:
         f"https://huggingface.co/YianXie/LucidTree/resolve/main/{name}.pt",
         Path("models") / f"{name}.pt",
     )
+
+
+def test_default_is_the_newest_model_and_matches_the_api() -> None:
+    from lucidtree.nn.agent import DEFAULT_MODEL_NAME
+
+    assert dl.DEFAULT_MODEL == dl.MODEL_NAMES[-1] == DEFAULT_MODEL_NAME
+
+
+def test_main_without_arguments_downloads_the_default_model() -> None:
+    with patch.object(dl, "download_checkpoint") as download:
+        assert dl.main([]) == 0
+    download.assert_called_once_with(
+        dl.checkpoint_url(dl.DEFAULT_MODEL), dl.checkpoint_path(dl.DEFAULT_MODEL)
+    )
+
+
+def test_main_all_downloads_every_model() -> None:
+    with patch.object(dl, "download_checkpoint") as download:
+        assert dl.main(["--all"]) == 0
+    assert [c.args for c in download.call_args_list] == [
+        (dl.checkpoint_url(name), dl.checkpoint_path(name)) for name in dl.MODEL_NAMES
+    ]
+
+
+def test_main_all_stops_at_the_first_failure() -> None:
+    with patch.object(
+        dl, "download_checkpoint", side_effect=dl.CheckpointError("x")
+    ) as download:
+        assert dl.main(["--all"]) == 1
+    assert download.call_count == 1

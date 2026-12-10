@@ -37,8 +37,8 @@ uv run python -m api.manage makemigrations
 uv run python -m api.manage migrate
 
 # Download a pretrained checkpoint from huggingface.co/YianXie/LucidTree into models/
-# (models/ is gitignored; default v1, `--model v2` or `--model v3` for the others). Validates the file and exits
-# non-zero on a bad download (fails the Render build).
+# (models/ is gitignored; default = newest (v3), `--model v1` etc. for one version, `--all` for all,
+# which render-build.sh uses). Validates the file and exits non-zero on a bad download (fails the Render build).
 uv run python -m scripts.download_checkpoint
 
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
@@ -49,7 +49,7 @@ uv run python -m lucidtree.nn.train --arch v3 --epochs 5           # v2 net on p
 uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
 
 # GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
-uv run python -m lucidtree.gtp --model models/v1.pt --sims 400
+uv run python -m lucidtree.gtp --model models/v3.pt --sims 400
 uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --threads 1" \
     --engine-b "gnugo --mode gtp --chinese-rules" --games 50 --parallel 4 --openings data/raw/sgf
 
@@ -100,7 +100,7 @@ tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
 scripts/          # ci-local.sh, download_checkpoint.py, match.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
-models/           # Checkpoints, v1.pt (gitignored; fetched by download_checkpoint.py)
+models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
 logs/             # dataset.log, training.log (gitignored)
 MODEL_VERSIONS.md # what changed in each model version (v1, v2, v3, ...)
@@ -122,6 +122,11 @@ position — there is no move history stack.
 Model versions and what changed between them are logged in `MODEL_VERSIONS.md`: add an entry
 (data, architecture, training settings, results) for every new checkpoint version.
 
+**The default model is always the newest version** (currently v3). When a new version is
+published, add it to `MODEL_NAMES` in `scripts/download_checkpoint.py` (its `DEFAULT_MODEL` is
+the last entry) and set `DEFAULT_MODEL_NAME` in `nn/agent.py` to match; a test checks both. The
+golden master and the other search-pinning tests stay on `v1.pt` (`generate_golden.MODEL`).
+
 **v2** (`ResNetPolicyValueNetwork`, `--arch v2`; `--arch v3` is the same network on more data): stem + 6 residual blocks × 128 channels
 (BatchNorm), KataGo-style global-pooling bias in every 3rd block and in the policy head, pooled
 (not flattened) value head; ~1.3× a v1 evaluation on CPU. Its 18 planes (`features_v2.py`) are
@@ -129,7 +134,7 @@ own/opponent stones, empty, ones, own/opp groups with 1/2/3+ liberties, ko, the 
 and a black-to-move plane. Every model has `feature_set` ("v1"/"v2") and `config()`;
 `encode_for_model(model, board)` picks the encoder (MCTS `Node.expand`, `get_policy_value`), and
 `build_model(checkpoint["model_config"])` rebuilds the architecture (no `model_config` = v1), so
-v1 checkpoints such as the deployed `v1.pt` load unchanged. Code that accepts a network is
+v1 checkpoints such as `v1.pt` load unchanged. Code that accepts a network is
 typed `PolicyValueModel`.
 
 v2 data (`datasets/build_v2.py`) drops games that are not 19×19, have handicap/setup stones, a
@@ -239,8 +244,8 @@ late reply would desync every later command), scores with an optional referee's 
 Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 
 - `GET /api/health/` — health check: `{"status": "ok", "service": "lucidtree-api", "model": "ok"}`,
-  or HTTP 503 with `"status": "degraded", "model": "unavailable"` when `models/v1.pt`
-  is missing or does not load. `load_model` caches loaded models (keyed by file path, mtime,
+  or HTTP 503 with `"status": "degraded", "model": "unavailable"` when the default checkpoint
+  (`models/v3.pt`) is missing or does not load. `load_model` caches loaded models (keyed by file path, mtime,
   size and device), so neither this nor the analysis endpoints reload the checkpoint per request.
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
@@ -249,8 +254,8 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
   a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
-  (`models/<name>.pt`, default `v1`; a name that is not on the server is a 400).
-- `GET /api/models/` — `{"models": ["v1", "v2"], "default": "v1"}`: the `models/*.pt` checkpoints
+  (`models/<name>.pt`, default `DEFAULT_MODEL_NAME` = `v3`; a name that is not on the server is a 400).
+- `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3"}`: the `models/*.pt` checkpoints
   on this server, i.e. what `params.model` accepts. Not throttled. LucidGo's model picker reads it.
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.

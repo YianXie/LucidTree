@@ -40,7 +40,7 @@ def load_requested_model(
     params: dict[str, Any], device: torch.device
 ) -> tuple[str, PolicyValueModel]:
     """
-    Load the checkpoint a request names in params.model (default v1)
+    Load the checkpoint a request names in params.model (default DEFAULT_MODEL_NAME)
 
     A model the client asked for that this server does not have is a bad
     request. A missing default checkpoint stays a server error, which the

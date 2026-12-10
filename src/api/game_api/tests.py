@@ -534,17 +534,17 @@ class TestModelSelection:
         with patch("lucidtree.nn.agent.root", tmp_path):
             response = api_client.get("/api/models/")
         assert response.status_code == 200
-        assert response.data == {"models": ["v1", "v2"], "default": "v1"}
+        assert response.data == {"models": ["v1", "v2"], "default": "v3"}
 
     def test_models_empty_without_directory(
         self, tmp_path: Any, api_client: APIClient
     ) -> None:
         with patch("lucidtree.nn.agent.root", tmp_path):
             response = api_client.get("/api/models/")
-        assert response.data == {"models": [], "default": "v1"}
+        assert response.data == {"models": [], "default": "v3"}
 
     @pytest.mark.parametrize(
-        ("params", "expected"), [({"model": "v2"}, "v2"), ({}, "v1")]
+        ("params", "expected"), [({"model": "v1"}, "v1"), ({}, "v3")]
     )
     @patch("api.game_api.services.generate_winrate", return_value=[])
     @patch("lucidtree.engine.analysis.load_model")

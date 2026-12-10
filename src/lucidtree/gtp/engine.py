@@ -586,7 +586,8 @@ def build_picker(
 ) -> MovePicker:
     """
     Build the picker for the command-line options. `model` is a path to a
-    checkpoint file, a name under models/ (e.g. "v1"), or None for v1.pt.
+    checkpoint file, a name under models/ (e.g. "v1"), or None for the default
+    model (DEFAULT_MODEL_NAME).
     """
     if algo == "random":
         return RandomPicker(seed)

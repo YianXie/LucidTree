@@ -20,9 +20,9 @@ An implementation of Go AI with Neural Network and Monte Carlo Tree Search, simi
 A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
 
 ```bash
-uv run python -m scripts.download_checkpoint               # models/v1.pt, the deployed model
-uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
-uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
+uv run python -m scripts.download_checkpoint               # models/v3.pt, the newest model and the API default
+uv run python -m scripts.download_checkpoint --model v1    # models/v1.pt (also v2)
+uv run python -m scripts.download_checkpoint --all         # every version
 ```
 
 `data/`, `models/` and `logs/` are gitignored. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each model version.
@@ -47,7 +47,8 @@ git clone https://github.com/YianXie/LucidTree
 cd LucidTree
 uv sync --dev                                   # create .venv and install all dependencies
 cp src/api/.env.example src/api/.env            # then set ENVIRONMENT=development
-uv run python -m scripts.download_checkpoint    # models/v1.pt, needed by the API and some tests
+uv run python -m scripts.download_checkpoint    # models/v3.pt, the API's default model
+uv run python -m scripts.download_checkpoint --model v1    # models/v1.pt, needed by the golden-master tests
 ```
 
 On Linux, `uv sync` installs the CPU-only PyTorch build. To train on an NVIDIA GPU, see the GPU note in [CLAUDE.md](CLAUDE.md).
@@ -119,7 +120,7 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 Notes on `/analyze/`:
 
 - Only 19×19 boards are supported; there is no board-size field.
-- `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v1`).
+- `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`, the newest; `GET /api/models/` lists what the server has).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
 - Limits are listed under [Environment variables](#environment-variables). A backend that proxies many users from one IP (LucidGo) can skip the per-IP limit by sending `LUCIDTREE_SERVICE_KEY` in an `X-LucidTree-Service-Key` header; it should then rate-limit its own users.
@@ -196,7 +197,7 @@ Notes on `/analyze/`:
   ],
   "algorithm": "mcts",
   "stats": {
-    "model": "v1",
+    "model": "v3",
     "num_simulations": 500,
     "c_puct": 1.25,
     "dirichlet_alpha": 0.0,
@@ -274,7 +275,7 @@ LucidTree speaks GTP (Go Text Protocol), so it can play against itself, other ch
 
 ```bash
 # Run LucidTree as a GTP engine (also works in Sabaki, GoGui, ...)
-uv run python -m lucidtree.gtp --model models/v1.pt --sims 400 --device cpu
+uv run python -m lucidtree.gtp --model models/v3.pt --sims 400 --device cpu
 
 # Play a match and estimate the Elo difference
 uv run python -m scripts.match \
@@ -302,7 +303,7 @@ uv run pytest tests/test_board_rules.py -v        # one file
 uv run pytest tests/test_board_rules.py::test_function -v  # one test
 ```
 
-Tests that need `models/v1.pt` (the golden master among them) skip when it is missing, as they do in CI. The Django settings need `ENVIRONMENT=development` (or a `SECRET_KEY`), which `src/api/.env` provides once it is set up. New test files go in `tests/` and are named `test_*.py` or `*_test.py`.
+Tests that need `models/v1.pt` (the golden master and the other search-pinning tests, which stay on v1) skip when it is missing, as they do in CI. The Django settings need `ENVIRONMENT=development` (or a `SECRET_KEY`), which `src/api/.env` provides once it is set up. New test files go in `tests/` and are named `test_*.py` or `*_test.py`.
 
 ## CI/CD
 
