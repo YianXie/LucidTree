@@ -470,6 +470,10 @@ uv run python -m scripts.match \
     --name-a v2 --name-b v1 --games 100 --parallel 8 --openings data/raw/sgf
 ```
 
+**The v2 run.** 20 epochs on the 3.9M pro-game training positions (about 78M positions seen, batch 256, ~22 h on an Apple-silicon GPU) reached 50.5% top-1 and 83.3% top-5 move accuracy on the test set. Validation loss levels off after about 50M positions while training loss keeps falling, so more data should help more than more epochs.
+
+![v2 training curves: loss and validation accuracy against training positions seen](figures/v2-training.png)
+
 **v3: adding KataGo self-play data.** v3 is the v2 network trained on the pro games plus KataGo's kata1 self-play games from [katagoarchive.org](https://katagoarchive.org/kata1/traininggames/) (download and extract the daily `YYYY-MM-DDsgfs.tar.bz2` files into `data/raw/kata1/sgf`). `--input` takes several directories, so both go into one shard set:
 
 ```bash
