@@ -1,25 +1,42 @@
 """
-Download the pretrained checkpoint into models/v1.pt.
+Download a pretrained checkpoint from Hugging Face into models/<name>.pt.
+
+The checkpoints live in the model repo https://huggingface.co/YianXie/LucidTree.
+By default this fetches v1, the model the API serves; `--model v2` fetches v2.
 
 The file is fetched to a temporary path, checked, and only then moved into
-place, so a failed or bogus download (for example an HTML error or
-confirmation page from Google Drive) never replaces a working checkpoint.
+place, so a failed or bogus download (for example an HTML error page) never
+replaces a working checkpoint.
 Any failure exits non-zero, which fails `render-build.sh` (it runs with
 `set -e`) instead of deploying a server that cannot load its model.
 """
 
+import argparse
 import os
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 
-CHECKPOINT_URL = (
-    "https://drive.google.com/uc?export=download&id=1aEjZLND1T1rgDNQqe_FFmpd_mLAuATYe"
-)
-CHECKPOINT_PATH = Path("./models/v1.pt")
+HF_REPO = "YianXie/LucidTree"
+MODEL_NAMES = ("v1", "v2")
+DEFAULT_MODEL = "v1"
 
-# The current checkpoint is ~6.9 MB. Anything far smaller is an error page.
+
+def checkpoint_url(name: str) -> str:
+    """The Hugging Face download URL of checkpoint `name` (e.g. "v1")."""
+    return f"https://huggingface.co/{HF_REPO}/resolve/main/{name}.pt"
+
+
+def checkpoint_path(name: str) -> Path:
+    """Where checkpoint `name` is installed: models/<name>.pt."""
+    return Path("./models") / f"{name}.pt"
+
+
+CHECKPOINT_URL = checkpoint_url(DEFAULT_MODEL)
+CHECKPOINT_PATH = checkpoint_path(DEFAULT_MODEL)
+
+# The checkpoints are ~20 MB. Anything far smaller is an error page.
 MIN_CHECKPOINT_BYTES = 1_000_000
 # torch.save writes a zip archive; an HTML page starts with "<".
 ZIP_MAGIC = b"PK\x03\x04"
@@ -101,13 +118,24 @@ def download_checkpoint(
         tmp.unlink(missing_ok=True)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=f"Download a LucidTree checkpoint from huggingface.co/{HF_REPO}."
+    )
+    parser.add_argument(
+        "--model",
+        choices=MODEL_NAMES,
+        default=DEFAULT_MODEL,
+        help=f"which checkpoint to fetch (default: {DEFAULT_MODEL}, the API's model)",
+    )
+    args = parser.parse_args(argv)
+    dest = checkpoint_path(args.model)
     try:
-        download_checkpoint()
+        download_checkpoint(checkpoint_url(args.model), dest)
     except Exception as e:
         print(f"Checkpoint download failed: {e}", file=sys.stderr)
         return 1
-    print(f"Downloaded checkpoint to {CHECKPOINT_PATH}")
+    print(f"Downloaded checkpoint to {dest}")
     return 0
 
 

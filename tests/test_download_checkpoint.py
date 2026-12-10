@@ -78,4 +78,14 @@ def test_wrong_state_dict_rejected(tmp_path: Path) -> None:
 
 def test_main_exits_non_zero_on_failure() -> None:
     with patch.object(dl, "download_checkpoint", side_effect=dl.CheckpointError("x")):
-        assert dl.main() == 1
+        assert dl.main([]) == 1
+
+
+@pytest.mark.parametrize("name", ["v1", "v2"])
+def test_main_downloads_named_model_from_hugging_face(name: str) -> None:
+    with patch.object(dl, "download_checkpoint") as download:
+        assert dl.main(["--model", name]) == 0
+    download.assert_called_once_with(
+        f"https://huggingface.co/YianXie/LucidTree/resolve/main/{name}.pt",
+        Path("models") / f"{name}.pt",
+    )
