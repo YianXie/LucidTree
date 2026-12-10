@@ -29,6 +29,7 @@ of this runs inside the search, and the default Board scoring is unchanged.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from lucidtree.constants import BLACK_COLOR, EMPTY_COLOR, WHITE_COLOR
@@ -240,3 +241,62 @@ def classify_points(board: Board, color: int) -> MoveClasses:
 def pointless_points(board: Board, color: int) -> set[Point]:
     """The empty points where a `color` stone would be pointless (see module doc)."""
     return classify_points(board, color).pointless
+
+
+def position_key(board: Board) -> bytes:
+    """The stones on the board (not the side to move) as a hashable key."""
+    return bytes(move.color + 1 for row in board.state for move in row)
+
+
+def previous_positions(board: Board) -> set[bytes]:
+    """
+    Every whole-board position the game has passed through, the current one
+    included, rebuilt by walking the move history backwards.
+    """
+    size = board.size
+    grid = bytearray(position_key(board))
+    seen = {bytes(grid)}
+    for entry in reversed(board._move_history):
+        if entry["type"] != "place":
+            continue
+        row, col = entry["position"]
+        grid[row * size + col] = EMPTY_COLOR + 1
+        for (r, c), color in entry["captures"]:
+            grid[r * size + c] = color + 1
+        seen.add(bytes(grid))
+    return seen
+
+
+def single_captures(board: Board) -> Counter[frozenset[Point]]:
+    """
+    How often each pair of points has seen a one-stone capture: a stone played
+    on one capturing a lone stone on the other. A ko fight retakes the same
+    pair back and forth, so its count is the number of captures in that ko.
+    """
+    counts: Counter[frozenset[Point]] = Counter()
+    for entry in board._move_history:
+        if entry["type"] == "place" and len(entry["captures"]) == 1:
+            counts[frozenset((entry["position"], entry["captures"][0][0]))] += 1
+    return counts
+
+
+@dataclass
+class MoveOutcome:
+    """What a move would do: the position it leaves, and its lone capture."""
+
+    key: bytes
+    single_capture: frozenset[Point] | None
+
+
+def move_outcome(board: Board, point: Point, color: int) -> MoveOutcome:
+    """Play `color` at `point` on a copy of `board` and report the result."""
+    after = board.copy()
+    after.place_move(point, color)
+    captures = after._move_history[-1]["captures"]
+    pair = frozenset((point, captures[0][0])) if len(captures) == 1 else None
+    return MoveOutcome(position_key(after), pair)
+
+
+def repeats_position(board: Board, point: Point, color: int, seen: set[bytes]) -> bool:
+    """True if `color` playing at `point` recreates a position in `seen`."""
+    return move_outcome(board, point, color).key in seen

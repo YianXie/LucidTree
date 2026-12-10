@@ -42,7 +42,12 @@ from lucidtree.go.exceptions import (
     InvalidCoordinateError,
 )
 from lucidtree.go.player import Player
-from lucidtree.gtp.endgame import classify_points
+from lucidtree.gtp.endgame import (
+    classify_points,
+    move_outcome,
+    previous_positions,
+    single_captures,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -187,7 +192,15 @@ class NetworkPicker:
       (filling its own settled territory, or a hopeless move inside the
       opponent's), unless a meaningful move got at least
       `min_meaningful_share` of the chosen move's visits, in which case it
-      plays that. See :mod:`lucidtree.gtp.endgame`.
+      plays that. See :mod:`lucidtree.gtp.endgame`;
+    - it avoids capture cycles, which otherwise run engine-vs-engine games to
+      the match's move cap: with `avoid_repetition` it never recreates an
+      earlier whole-board position (positional superko, as in Chinese rules),
+      and with `max_ko_captures` > 0 it does not make a one-stone capture on
+      a pair of points (a ko) that has already seen that many. Weak networks
+      otherwise keep retaking two or three kos in turn, with a new move
+      elsewhere in between, so the position never quite repeats. In either
+      case it plays the next best move instead, or passes.
     """
 
     def __init__(
@@ -202,6 +215,8 @@ class NetworkPicker:
         resign_threshold: float = 0.0,
         resign_consecutive: int = 3,
         pass_when_settled: bool = False,
+        avoid_repetition: bool = False,
+        max_ko_captures: int = 0,
         min_meaningful_share: float = 0.25,
         seed: int | None = None,
     ) -> None:
@@ -216,6 +231,8 @@ class NetworkPicker:
         self.resign_threshold = resign_threshold
         self.resign_consecutive = resign_consecutive
         self.pass_when_settled = pass_when_settled
+        self.avoid_repetition = avoid_repetition
+        self.max_ko_captures = max_ko_captures
         self.min_meaningful_share = min_meaningful_share
         self.rng = np.random.default_rng(seed)
         self._low_winrate_streak = 0
@@ -228,6 +245,10 @@ class NetworkPicker:
             index, winrate, ranking = self._pick_nn(board, sample)
         if self.pass_when_settled and index != PASS_INDEX:
             index = self._avoid_pointless(board, ranking, index)
+        if (self.avoid_repetition or self.max_ko_captures > 0) and (
+            index != PASS_INDEX
+        ):
+            index = self._avoid_cycles(board, ranking, index)
 
         if winrate < self.resign_threshold:
             self._low_winrate_streak += 1
@@ -283,6 +304,43 @@ class NetworkPicker:
             and invading[best] >= self.min_meaningful_share * weights[index]
         ):
             return best
+        return PASS_INDEX
+
+    def _avoid_cycles(self, board: Board, ranking: _Ranking, index: int) -> int:
+        """
+        Keep `index` unless it repeats a position or overruns
+        `max_ko_captures` (see the class doc). Otherwise play the best (visits,
+        then prior) legal move that does neither, skipping moves
+        `pass_when_settled` calls pointless and invasions; else pass.
+        """
+        color = board.get_current_player().get_color()
+        seen = previous_positions(board) if self.avoid_repetition else set()
+        captured = single_captures(board) if self.max_ko_captures > 0 else None
+
+        def allowed(candidate: int) -> bool:
+            outcome = move_outcome(board, index_to_row_col(candidate), color)
+            if outcome.key in seen:
+                return False
+            return not (
+                captured is not None
+                and outcome.single_capture is not None
+                and captured[outcome.single_capture] >= self.max_ko_captures
+            )
+
+        if allowed(index):
+            return index
+        candidates = ranking.legal.copy()
+        candidates[PASS_INDEX] = False
+        candidates[index] = False
+        if self.pass_when_settled:
+            classes = classify_points(board, color)
+            for point in classes.pointless | classes.invasion:
+                candidates[row_col_to_index(*point)] = False
+        score = ranking.weights * 2.0 + ranking.prior
+        for candidate in np.argsort(-score, kind="stable"):
+            candidate = int(candidate)
+            if candidates[candidate] and allowed(candidate):
+                return candidate
         return PASS_INDEX
 
     def _choose(self, weights: np.ndarray, sample: bool) -> int:
@@ -523,6 +581,8 @@ def build_picker(
     resign_consecutive: int,
     seed: int | None,
     pass_when_settled: bool = False,
+    avoid_repetition: bool = False,
+    max_ko_captures: int = 0,
 ) -> MovePicker:
     """
     Build the picker for the command-line options. `model` is a path to a
@@ -552,5 +612,7 @@ def build_picker(
         resign_threshold=resign_threshold,
         resign_consecutive=resign_consecutive,
         pass_when_settled=pass_when_settled,
+        avoid_repetition=avoid_repetition,
+        max_ko_captures=max_ko_captures,
         seed=seed,
     )

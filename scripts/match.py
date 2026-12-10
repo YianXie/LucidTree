@@ -145,7 +145,12 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     def report(result: GameResult, elo: EloEstimate) -> None:
-        note = f"  ({result.error})" if result.error else ""
+        notes = []
+        if result.reason == "max_moves":
+            notes.append(f"hit the {args.max_moves}-move cap")
+        if result.error:
+            notes.append(result.error)
+        note = f"  ({'; '.join(notes)})" if notes else ""
         print(
             f"game {result.index:4d}  B={result.black:<12} W={result.white:<12} "
             f"{result.score:<8} {len(result.moves):3d} moves {result.seconds:7.1f}s  "
@@ -164,6 +169,19 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Elo ({args.name_a} - {args.name_b}): {format_elo(elo)} (95% CI)")
     if played:
         print(f"  Black won {summary.black_wins} of {played}")
+        ended = {
+            reason: sum(1 for r in summary.results if r.reason == reason)
+            for reason in ("score", "resign", "max_moves", "illegal")
+        }
+        print(
+            f"  ended by two passes {ended['score']}, resignation {ended['resign']}, "
+            f"move cap {ended['max_moves']}, forfeit {ended['illegal']}"
+        )
+    if summary.capped_games:
+        print(
+            f"  Warning: {summary.capped_games} game(s) hit the {args.max_moves}-move "
+            "cap and were scored as they stood"
+        )
     if summary.void_games:
         print(f"  {summary.void_games} void game(s) excluded; see the errors above")
     if summary.duplicate_games:
