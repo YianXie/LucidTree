@@ -193,3 +193,38 @@ def test_importing_sgf_dataset_creates_no_handlers() -> None:
     sys.modules.pop("lucidtree.nn.datasets.sgf_dataset", None)
     module = importlib.import_module("lucidtree.nn.datasets.sgf_dataset")
     assert module.logger.handlers == []
+
+
+def test_plot_history_uses_samples_seen_axis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib.figure import Figure
+
+    from lucidtree.nn.train import plot_history
+
+    history: dict[str, list[float]] = {
+        "train_losses": [3.0, 2.5],
+        "val_losses": [3.1, 2.7],
+        "val_acc1s": [0.2, 0.3],
+        "val_acc5s": [0.5, 0.6],
+        "samples_seen": [1_000_000, 2_500_000],
+    }
+    seen: dict[str, Any] = {}
+    real_savefig = Figure.savefig
+
+    def spy(fig: Figure, path: Path, **kwargs: Any) -> None:
+        ax = fig.axes[0]
+        seen["xlabel"] = ax.get_xlabel()
+        seen["xs"] = [list(line.get_xdata()) for line in ax.lines]
+        real_savefig(fig, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", spy)
+    out = tmp_path / "curve.png"
+    plot_history(history, title="t", path=out)
+
+    assert out.exists()
+    assert seen["xlabel"] == "Training positions seen"
+    assert seen["xs"] == [[1_000_000, 2_500_000]] * 4

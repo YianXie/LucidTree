@@ -659,10 +659,23 @@ def test_train_v2_end_to_end(tmp_path: Path) -> None:
     assert checkpoint["model_config"]["arch"] == "v2"
     assert checkpoint["epoch"] == 0 and len(checkpoint["val_losses"]) == 1
     assert "scheduler_state_dict" in checkpoint
+    per_epoch = checkpoint["samples_seen"][0]
+    assert len(checkpoint["samples_seen"]) == 1 and per_epoch > 0
 
     train_main([*common, "--epochs", "1", "--resume"])
     checkpoint = torch.load(out, weights_only=True)
     assert len(checkpoint["train_losses"]) in (1, 2)  # saved only if val improved
+    n = len(checkpoint["train_losses"])
+    assert checkpoint["samples_seen"] == [per_epoch * (i + 1) for i in range(n)]
+
+    # Checkpoints saved before samples_seen existed: resuming backfills it.
+    del checkpoint["samples_seen"]
+    checkpoint["best_val_loss"] = float("inf")  # force a save after this epoch
+    torch.save(checkpoint, out)
+    train_main([*common, "--epochs", "1", "--resume"])
+    checkpoint = torch.load(out, weights_only=True)
+    n = len(checkpoint["train_losses"])
+    assert checkpoint["samples_seen"] == [per_epoch * (i + 1) for i in range(n)]
 
     with pytest.raises(SystemExit):
         train_main([*common, "--channels", "16", "--epochs", "1", "--resume"])

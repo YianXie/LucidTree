@@ -161,6 +161,9 @@ default except CUDA). It only resumes with `--resume`, and refuses a checkpoint 
 `PackedPolicyValueDataset.__getitems__` returns whole collated batches (vectorized unpack +
 augment), so its DataLoaders use `collate_fn=identity_collate`. `train_one_epoch` logs
 samples/s and the share of time spent waiting on the DataLoader every `log_every` batches.
+The `--plot` figure (`plot_history`) puts cumulative training positions seen (`samples_seen` in the
+checkpoint history, + one training set per completed epoch) on the x-axis, not epochs, so runs on
+different dataset sizes compare; resuming a checkpoint without it estimates it from today's set size.
 
 Training (`train.py`) is supervised on professional SGF games (`data/raw/sgf`, ~23k games,
 preprocessed into ~300 `.npz` shards under `data/processed_v1/{train,val,test}`), using

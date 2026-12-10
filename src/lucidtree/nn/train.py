@@ -29,6 +29,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from matplotlib.ticker import EngFormatter
 from torch.utils.data import DataLoader
 
 from lucidtree.common.logging import setup_logger
@@ -224,6 +225,32 @@ def train_one_epoch(
         100.0 * masked_positions / max(1, seen_positions),
     )
     return total / max(1, processed)
+
+
+def plot_history(history: dict[str, list[float]], *, title: str, path: Path) -> None:
+    """
+    Save the training curves against cumulative training positions seen.
+
+    The x-axis is ``history["samples_seen"]`` (positions, i.e. batches times
+    batch size) rather than the epoch number, so runs on datasets of
+    different sizes line up by how much training they actually did.
+    """
+    xs = history["samples_seen"]
+    fig, ax = plt.subplots()
+    for key, label in (
+        ("train_losses", "Train Losses"),
+        ("val_losses", "Validation Losses"),
+        ("val_acc1s", "Validation Accuracy (top 1)"),
+        ("val_acc5s", "Validation Accuracy (top 5)"),
+    ):
+        ax.plot(xs, history[key], marker="o", markersize=3, label=label)
+    ax.xaxis.set_major_formatter(EngFormatter())  # 2M, 500k, ...
+    ax.set_xlabel("Training positions seen")
+    ax.set_ylabel("Losses/Accuracy")
+    ax.set_title(title)
+    ax.legend()
+    fig.savefig(path, dpi=300)
+    plt.close(fig)
 
 
 # -- configuration ---------------------------------------------------------
@@ -553,6 +580,9 @@ def main(argv: list[str] | None = None) -> None:
         "val_losses": [],
         "val_acc1s": [],
         "val_acc5s": [],
+        # Cumulative training positions seen at the end of each epoch: the
+        # plot's x-axis, since epochs grow with the dataset.
+        "samples_seen": [],
     }
     best_val_loss = INFINITY
     epoch = 0
@@ -572,6 +602,19 @@ def main(argv: list[str] | None = None) -> None:
         epoch = checkpoint["epoch"] + 1
         for key in history:
             history[key] = list(checkpoint.get(key, []))
+        if len(history["samples_seen"]) < len(history["train_losses"]):
+            # Checkpoints from before samples_seen was recorded: assume each
+            # earlier epoch was the size of today's training set.
+            logger.warning(
+                "%s has no samples_seen; estimating it from the current "
+                "training set size (%d positions per epoch)",
+                out_path,
+                len(train_dataset),
+            )
+            history["samples_seen"] = [
+                (i + 1) * len(train_dataset)
+                for i in range(len(history["train_losses"]))
+            ]
         train_sampler.epoch = epoch
         logger.info("Resumed from %s at epoch %d", out_path, epoch)
 
@@ -604,10 +647,14 @@ def main(argv: list[str] | None = None) -> None:
         history["val_losses"].append(val_loss)
         history["val_acc1s"].append(val_acc1)
         history["val_acc5s"].append(val_acc5)
+        # A completed epoch visits every training position exactly once.
+        previous = history["samples_seen"][-1] if history["samples_seen"] else 0
+        history["samples_seen"].append(previous + len(train_dataset))
         logger.info(
-            "Epoch %d | train_loss %.4f | val_loss %.4f | val_acc1 %.4f | "
-            "val_acc5 %.4f | lr %.2e",
+            "Epoch %d | samples %d | train_loss %.4f | val_loss %.4f | "
+            "val_acc1 %.4f | val_acc5 %.4f | lr %.2e",
             epoch,
+            int(history["samples_seen"][-1]),
             train_loss,
             val_loss,
             val_acc1,
@@ -653,19 +700,13 @@ def main(argv: list[str] | None = None) -> None:
         str(datetime.timedelta(seconds=duration)),
     )
 
-    epochs_done = len(history["train_losses"])
-    if args.plot and epochs_done > 0:
-        xs = range(epochs_done)
-        plt.plot(xs, history["train_losses"], label="Train Losses")
-        plt.plot(xs, history["val_losses"], label="Validation Losses")
-        plt.plot(xs, history["val_acc1s"], label="Validation Accuracy (top 1)")
-        plt.plot(xs, history["val_acc5s"], label="Validation Accuracy (top 5)")
-        plt.xlabel("Epoch")
-        plt.ylabel("Losses/Accuracy")
-        plt.title(f"Training Overview ({args.arch})")
-        plt.legend()
+    if args.plot and history["train_losses"]:
         (root / "figures").mkdir(exist_ok=True)
-        plt.savefig(root / f"figures/{datetime.datetime.now()}.png", dpi=300)
+        plot_history(
+            history,
+            title=f"Training Overview ({args.arch})",
+            path=root / f"figures/{datetime.datetime.now()}.png",
+        )
     logger.info("Training end")
 
 
