@@ -1,6 +1,6 @@
 # LucidTree
 
-An implementation of Go AI, similar to [KataGo](https://github.com/lightvector/KataGo).
+An implementation of Go AI with Neural Network and Monte Carlo Tree Search, similar to AlphaZero.
 
 ## Data/Model Download
 
