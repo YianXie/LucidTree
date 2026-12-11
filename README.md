@@ -255,7 +255,9 @@ uv run python -m lucidtree.nn.train --arch v3 --epochs 5    # reads data/process
 
 `--arch v3` uses the v2 architecture and schedule, with defaults of `data/processed_v3`, `models/v3.pt` and 5 epochs (the data is about 7× larger). See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each version.
 
-**The v3 run.** 5 epochs on the 28.9M training positions (pro + kata1; about 145M positions seen, batch 256, ~41 h on an Apple-silicon GPU) reached 46.5% top-1 and 79.2% top-5 move accuracy on the test set (test loss 2.527). Validation loss was still falling at the end (2.524, down from 2.543 after epoch 4), unlike v2's, which levelled off. The validation and test sets mix pro and kata1 positions, so these accuracies are not comparable with v2's pro-only numbers. Comparing the two needs v3 evaluated on v2's pro test set, or a `scripts.match` game between them.
+**The v3 run.** 5 epochs on the 28.9M training positions (pro + kata1; about 145M positions seen, batch 256, ~41 h on an Apple-silicon GPU) reached 46.5% top-1 and 79.2% top-5 move accuracy on the test set (test loss 2.527). Validation loss was still falling at the end (2.524, down from 2.543 after epoch 4), unlike v2's, which levelled off. The validation and test sets mix pro and kata1 positions, so these accuracies are not comparable with v2's pro-only numbers.
+
+**v3 vs v2.** In a 100-game `scripts.match` (200 simulations each, paired 8-move pro openings, GnuGo referee) v3 won 86 and lost 14: **+315 Elo over v2 (95% CI +232 to +444)**. 96 games ended by resignation and 4 by two passes. In those 4, the Homebrew GnuGo referee crashed and the naive score (no dead-stone removal) was used; v3 won 2 of them, and it would still be 84–16 if all 4 went to v2. v3 won 49 of 50 games as White and 37 of 50 as Black. So the extra KataGo data made v3 much stronger, even though its move-prediction accuracy is lower.
 
 The full training log is in [logs/v3-training.log](logs/v3-training.log): per-epoch losses and accuracies, plus throughput and the value-masked share every 200 batches.
 
