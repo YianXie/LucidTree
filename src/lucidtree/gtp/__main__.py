@@ -32,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=None,
-        help="checkpoint: a .pt path, or a name under models/ (default: v1)",
+        help="checkpoint: a .pt path, or a name under models/ (default: v3)",
     )
     parser.add_argument(
         "--device", default="cpu", help="torch device: cpu, mps or cuda (default: cpu)"

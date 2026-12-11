@@ -2,8 +2,9 @@
 Download a pretrained checkpoint from Hugging Face into models/<name>.pt.
 
 The checkpoints live in the model repo https://huggingface.co/YianXie/LucidTree.
-By default this fetches v1, the model the API serves; `--model v2` or
-`--model v3` fetches another version.
+By default this fetches v1 (the golden-master tests need it); `--model v2` or
+`--model v3` fetches another version. The API serves v3 by default, and
+`render-build.sh` fetches all three.
 
 The file is fetched to a temporary path, checked, and only then moved into
 place, so a failed or bogus download (for example an HTML error page) never
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         "--model",
         choices=MODEL_NAMES,
         default=DEFAULT_MODEL,
-        help=f"which checkpoint to fetch (default: {DEFAULT_MODEL}, the API's model)",
+        help=f"which checkpoint to fetch (default: {DEFAULT_MODEL})",
     )
     args = parser.parse_args(argv)
     dest = checkpoint_path(args.model)

@@ -37,7 +37,7 @@ uv run python -m api.manage makemigrations
 uv run python -m api.manage migrate
 
 # Download a pretrained checkpoint from huggingface.co/YianXie/LucidTree into models/
-# (models/ is gitignored; default v1, `--model v2` or `--model v3` for the others). Validates the file and exits
+# (models/ is gitignored; default v1, `--model v2` or `--model v3` for the others; the API serves v3 by default and render-build.sh fetches all three). Validates the file and exits
 # non-zero on a bad download (fails the Render build).
 uv run python -m scripts.download_checkpoint
 
@@ -100,7 +100,7 @@ tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
 scripts/          # ci-local.sh, download_checkpoint.py, match.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
-models/           # Checkpoints, v1.pt (gitignored; fetched by download_checkpoint.py)
+models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
 logs/             # dataset.log, training.log (gitignored)
 MODEL_VERSIONS.md # what changed in each model version (v1, v2, v3, ...)
@@ -239,8 +239,8 @@ late reply would desync every later command), scores with an optional referee's 
 Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 
 - `GET /api/health/` — health check: `{"status": "ok", "service": "lucidtree-api", "model": "ok"}`,
-  or HTTP 503 with `"status": "degraded", "model": "unavailable"` when `models/v1.pt`
-  is missing or does not load. `load_model` caches loaded models (keyed by file path, mtime,
+  or HTTP 503 with `"status": "degraded", "model": "unavailable"` when `models/v3.pt`
+  (the default model) is missing or does not load. `load_model` caches loaded models (keyed by file path, mtime,
   size and device), so neither this nor the analysis endpoints reload the checkpoint per request.
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
@@ -249,8 +249,8 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
   a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
-  (`models/<name>.pt`, default `v1`; a name that is not on the server is a 400).
-- `GET /api/models/` — `{"models": ["v1", "v2"], "default": "v1"}`: the `models/*.pt` checkpoints
+  (`models/<name>.pt`, default `v3` = `agent.DEFAULT_MODEL_NAME`; a name that is not on the server is a 400).
+- `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3"}`: the `models/*.pt` checkpoints
   on this server, i.e. what `params.model` accepts. Not throttled. LucidGo's model picker reads it.
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.

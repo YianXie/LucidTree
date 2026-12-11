@@ -20,7 +20,7 @@ An implementation of Go AI with Neural Network and Monte Carlo Tree Search, simi
 A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
 
 ```bash
-uv run python -m scripts.download_checkpoint               # models/v1.pt, the deployed model
+uv run python -m scripts.download_checkpoint               # models/v1.pt, needed by the golden-master tests
 uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
 uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
 ```
@@ -47,7 +47,8 @@ git clone https://github.com/YianXie/LucidTree
 cd LucidTree
 uv sync --dev                                   # create .venv and install all dependencies
 cp src/api/.env.example src/api/.env            # then set ENVIRONMENT=development
-uv run python -m scripts.download_checkpoint    # models/v1.pt, needed by the API and some tests
+uv run python -m scripts.download_checkpoint    # models/v1.pt, needed by some tests
+uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt, the API's default model
 ```
 
 On Linux, `uv sync` installs the CPU-only PyTorch build. To train on an NVIDIA GPU, see the GPU note in [CLAUDE.md](CLAUDE.md).
