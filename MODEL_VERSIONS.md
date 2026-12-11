@@ -79,5 +79,5 @@ PRs: [#24](https://github.com/YianXie/LucidTree/pull/24) (network, planes, data,
 - **Training.** Constant LR 2.8e-4 (AdamW), batch 256, cross-entropy on the policy with label
   smoothing, plus MSE on the value.
 - **Results:** val top-1 ≈ 47%, top-5 ≈ 84%. With 200 simulations it scores +0 Elo
-  (95% CI −90..+90) against GnuGo level 10 and +108 against GnuGo level 1. This is the deployed
-  model, and the MCTS golden master (`tests/test_golden.py`) is pinned to it.
+  (95% CI −90..+90) against GnuGo level 10 and +108 against GnuGo level 1. It was the deployed
+  model until v3 replaced it (2026-12-10); the MCTS golden master (`tests/test_golden.py`) is pinned to it.
