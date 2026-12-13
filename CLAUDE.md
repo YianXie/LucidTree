@@ -53,6 +53,9 @@ uv run python -m lucidtree.gtp --model models/v1.pt --sims 400
 uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --threads 1" \
     --engine-b "gnugo --mode gtp --chinese-rules" --games 50 --parallel 4 --openings data/raw/sgf
 
+# Self-play throughput benchmark (RL plan phase 0): sims/s, worker scaling, games/day, go/no-go
+uv run python -m scripts.bench_selfplay --model v3 --out bench-selfplay.json
+
 # Regenerate the MCTS golden master (only when the search is meant to change)
 uv run python tests/golden/generate_golden.py
 ```
@@ -98,7 +101,7 @@ src/
     common/       # Shared exceptions and request-parsing utilities
 tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
-scripts/          # ci-local.sh, download_checkpoint.py, match.py
+scripts/          # ci-local.sh, download_checkpoint.py, match.py, bench_selfplay.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
