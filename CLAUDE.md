@@ -56,6 +56,10 @@ uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --threads 1" 
 # Self-play throughput benchmark (RL plan phase 0): sims/s, worker scaling, games/day, go/no-go
 uv run python -m scripts.bench_selfplay --model v3 --out bench-selfplay.json
 
+# RL self-play (plan phase 1): games with the unchanged MCTS -> shards with soft visit targets
+uv run python -m lucidtree.selfplay --model v3 --games 2000 --workers 12 --out data/selfplay/gen000 \
+    --referee "$HOME/opt/gnugo/bin/gnugo --mode gtp --chinese-rules"
+
 # Regenerate the MCTS golden master (only when the search is meant to change)
 uv run python tests/golden/generate_golden.py
 ```
@@ -85,6 +89,7 @@ src/
     mcts/         # Monte Carlo Tree Search (search.py, node.py)
     minimax/      # Alpha-beta pruning
     gtp/          # GTP engine (engine.py, `python -m lucidtree.gtp`) and match runner (match.py)
+    selfplay/     # RL self-play: game.py (one game -> positions), runner.py (workers, shards)
     nn/           # Neural network model, training, inference
       model.py       # PolicyValueModel base, PolicyValueNetwork (v1), ResNetPolicyValueNetwork (v2), build_model
       agent.py       # load_model + pick_moves_{mcts,nn,minimax}, get_policy_value
@@ -236,6 +241,21 @@ keeps the authoritative game record on its own `Board` (illegal move or genmove 
 forfeit, other engine failures = void; a timed-out engine is killed and restarted, since its
 late reply would desync every later command), scores with an optional referee's `final_score`
 (else the naive count), and reports Elo with a 95% CI. Engine default rules are `chinese`.
+
+### RL self-play (`lucidtree.selfplay`)
+
+`python -m lucidtree.selfplay` plays games with the unmodified `MCTS` through a GTP
+`NetworkPicker` (same pass/superko/ko-capture endings as matches) and writes `build_v2`-layout
+shards to `<out>/{train,val}`, plus `games.jsonl`, `summary.json` and optional `sgf/`. Self-play
+only adds things outside the search: root Dirichlet noise via `NetworkPicker.search_kwargs`
+(empty by default, so GTP/matches are unchanged), visit sampling for the first 30 moves, playout
+cap randomization (25% of moves at 400 sims with noise, the rest at 80 without), and resigning
+from the root value with 10% no-resign games to measure false resigns. Extra shard arrays:
+`pi_idx`/`pi_prob` (top-32 visit distribution), `full_search` (only those should train the
+policy), `generation`; `y_policy` is the most-visited move and `y_search_value` the root value.
+`selfplay` = 2 for these games, so the trainer's kata1 komi mask (`selfplay` == 1) skips them.
+Games ending in passes or at the 450-move cap are scored by `--referee` (GnuGo `final_score`),
+else by the naive count. The trainer does not read the soft targets yet (plan phase 2).
 
 ### REST API (`src/api/`)
 

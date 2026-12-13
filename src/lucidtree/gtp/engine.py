@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TextIO
+from typing import TYPE_CHECKING, Any, Protocol, TextIO
 
 import numpy as np
 
@@ -52,6 +52,7 @@ from lucidtree.gtp.endgame import (
 if TYPE_CHECKING:
     import torch
 
+    from lucidtree.mcts.node import Node
     from lucidtree.nn.model import PolicyValueModel
 
 ENGINE_NAME = "LucidTree"
@@ -236,6 +237,11 @@ class NetworkPicker:
         self.min_meaningful_share = min_meaningful_share
         self.rng = np.random.default_rng(seed)
         self._low_winrate_streak = 0
+        # Extra MCTS.run keyword arguments (self-play sets root Dirichlet
+        # noise here) and the root of the last search, for callers that need
+        # its visit counts. Empty by default, so the search call is unchanged.
+        self.search_kwargs: dict[str, Any] = {}
+        self.last_root: Node | None = None
 
     def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
         sample = len(board.get_all_moves()) < self.randomize_moves
@@ -361,7 +367,9 @@ class NetworkPicker:
             c_puct=self.c_puct,
             komi=komi,
             rules=rules,
+            **self.search_kwargs,
         )
+        self.last_root = root
         visits = np.where(root.legal_mask, root.N, 0).astype(np.float64)
         if visits.sum() == 0:
             # Too few simulations to visit anything: fall back to the prior.
