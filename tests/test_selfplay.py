@@ -169,7 +169,10 @@ def test_playout_caps_mark_full_searches(tiny_model: ResNetPolicyValueNetwork) -
 
 def test_resigns_when_enabled(tiny_model: ResNetPolicyValueNetwork) -> None:
     config = fast_config(
-        resign_threshold=1.01, resign_consecutive=1, no_resign_prob=0.0
+        resign_threshold=1.01,
+        resign_consecutive=1,
+        no_resign_prob=0.0,
+        resign_min_moves=0,
     )
     record = play(tiny_model, config)
     assert record.reason == "resign"
@@ -183,7 +186,10 @@ def test_no_resign_game_records_would_resign(
     tiny_model: ResNetPolicyValueNetwork,
 ) -> None:
     config = fast_config(
-        resign_threshold=1.01, resign_consecutive=1, no_resign_prob=1.0
+        resign_threshold=1.01,
+        resign_consecutive=1,
+        no_resign_prob=1.0,
+        resign_min_moves=0,
     )
     record = play(tiny_model, config)
     assert record.reason != "resign"
@@ -210,7 +216,7 @@ def test_referee_scorer_is_used_and_can_fall_back(
     )
 
     fallback = play(tiny_model, config, score_game=lambda *_: None)
-    assert fallback.scored_by == "naive"
+    assert fallback.scored_by == "naive (referee failed)"
 
 
 # -- the runner -------------------------------------------------------------
@@ -291,3 +297,33 @@ def test_referee_scorer_talks_gtp(tmp_path: Path) -> None:
 
     broken = _referee_scorer(f"{sys.executable} {tmp_path / 'missing.py'}")
     assert broken(new_board(), ["B D4"], 7.5) is None
+
+
+def test_no_resigning_before_min_moves(tiny_model: ResNetPolicyValueNetwork) -> None:
+    config = fast_config(
+        resign_threshold=1.01,
+        resign_consecutive=1,
+        no_resign_prob=0.0,
+        resign_min_moves=10,
+    )
+    record = play(tiny_model, config)
+    assert record.reason == "resign"
+    assert len(record.moves) == 11  # 10 moves, then the resignation
+    assert record.would_resign == (BLACK_COLOR, 10)
+
+
+def test_sample_temperature(tiny_model: ResNetPolicyValueNetwork) -> None:
+    picker = NetworkPicker(tiny_model, torch.device("cpu"), seed=0)
+    assert picker.sample_temperature == 1.0
+    weights = np.array([1.0, 3.0, 0.0])
+    picks = [picker._choose(weights, sample=True) for _ in range(400)]
+    assert 0.15 < picks.count(0) / 400 < 0.35  # proportional: 1 in 4
+    picker.sample_temperature = 0.1
+    picks = [picker._choose(weights, sample=True) for _ in range(200)]
+    assert picks.count(1) == 200  # (1/3) ** 10 makes move 0 vanishingly rare
+    assert picker._choose(np.array([0.0, 5.0]), sample=False) == 1
+
+
+def test_config_rejects_bad_temperature() -> None:
+    with pytest.raises(ValueError):
+        SelfPlayConfig(sample_temperature=0.0)

@@ -54,6 +54,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dirichlet-epsilon", type=float, default=defaults.dirichlet_epsilon
     )
     parser.add_argument("--sample-moves", type=int, default=defaults.sample_moves)
+    parser.add_argument(
+        "--sample-temperature",
+        type=float,
+        default=defaults.sample_temperature,
+        help="opening sampling temperature on root visits (1 = proportional)",
+    )
     parser.add_argument("--komi", type=float, default=defaults.komi)
     parser.add_argument(
         "--resign-threshold",
@@ -63,6 +69,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--resign-consecutive", type=int, default=defaults.resign_consecutive
+    )
+    parser.add_argument(
+        "--resign-min-moves",
+        type=int,
+        default=defaults.resign_min_moves,
+        help="no resigning before this move number",
     )
     parser.add_argument("--no-resign-prob", type=float, default=defaults.no_resign_prob)
     parser.add_argument("--max-moves", type=int, default=defaults.max_moves)
@@ -90,9 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         dirichlet_alpha=args.dirichlet_alpha,
         dirichlet_epsilon=args.dirichlet_epsilon,
         sample_moves=args.sample_moves,
+        sample_temperature=args.sample_temperature,
         komi=args.komi,
         resign_threshold=args.resign_threshold,
         resign_consecutive=args.resign_consecutive,
+        resign_min_moves=args.resign_min_moves,
         no_resign_prob=args.no_resign_prob,
         max_moves=args.max_moves,
         top_k=args.top_k,

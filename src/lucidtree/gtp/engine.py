@@ -241,6 +241,10 @@ class NetworkPicker:
         # noise here) and the root of the last search, for callers that need
         # its visit counts. Empty by default, so the search call is unchanged.
         self.search_kwargs: dict[str, Any] = {}
+        # Sampling temperature for the first `randomize_moves` moves: weights
+        # are raised to 1 / T. 1.0 (the default) samples in proportion to the
+        # visits, as before; self-play uses less than 1 to avoid junk moves.
+        self.sample_temperature = 1.0
         self.last_root: Node | None = None
 
     def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
@@ -351,6 +355,9 @@ class NetworkPicker:
 
     def _choose(self, weights: np.ndarray, sample: bool) -> int:
         if sample and weights.sum() > 0:
+            if self.sample_temperature != 1.0:
+                # weights ** (1 / T), scaled first so large counts cannot overflow.
+                weights = (weights / weights.max()) ** (1.0 / self.sample_temperature)
             return int(self.rng.choice(weights.size, p=weights / weights.sum()))
         return int(np.argmax(weights))
 
