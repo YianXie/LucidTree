@@ -4,7 +4,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import cache
 from django.test import override_settings
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -24,12 +23,6 @@ from lucidtree.go.exceptions import BadRequestError
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _clear_throttle_cache() -> None:
-    # Throttle history lives in the default cache; start every test fresh.
-    cache.clear()
 
 
 def _valid_params() -> dict[str, Any]:
@@ -265,7 +258,7 @@ class TestRequestLimits:
     @pytest.mark.parametrize(
         "params",
         [
-            {"num_simulations": 5001},
+            {"num_simulations": 20_001},
             {"num_simulations": 0},
             {"num_simulations": "1000"},
             {"num_simulations": True},
@@ -296,7 +289,7 @@ class TestRequestLimits:
 
     def test_limits_at_maximum_accepted(self) -> None:
         payload = _valid_payload(
-            params={"num_simulations": 5000, "depth": 3, "max_time_ms": 0},
+            params={"num_simulations": 20_000, "depth": 3, "max_time_ms": 0},
             output={"include_top_moves": 20, "prediction_graph_lengths": 10},
         )
         s = AnalyzeRequestSerializer(data=payload)
@@ -347,72 +340,6 @@ class TestRequestLimits:
         board, to_play = mock_pick.call_args.args[:2]
         assert board.get_current_player().get_color() == BLACK_COLOR
         assert to_play.get_color() == BLACK_COLOR
-
-
-class TestRateLimiting:
-    @patch(
-        "api.game_api.services.analyze",
-        return_value={"top_moves": [], "algorithm": "mcts", "stats": {}},
-    )
-    def test_analyze_throttled(self, _mock: Any, api_client: APIClient) -> None:
-        from rest_framework.settings import api_settings
-        from rest_framework.throttling import ScopedRateThrottle
-
-        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "analyze": "2/min"}
-        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
-            codes = [
-                api_client.post(
-                    "/api/analyze/", _valid_payload(), format="json"
-                ).status_code
-                for _ in range(3)
-            ]
-        assert codes == [200, 200, 429]
-
-    @pytest.mark.parametrize(
-        ("configured", "sent", "expected"),
-        [
-            # The trusted backend is not throttled per IP.
-            ("s3cret", "s3cret", [200, 200, 200]),
-            # A wrong or missing key gets the normal per-IP limit.
-            ("s3cret", "guess", [200, 200, 429]),
-            ("s3cret", None, [200, 200, 429]),
-            # With no key configured, the header means nothing.
-            ("", "", [200, 200, 429]),
-        ],
-    )
-    @patch(
-        "api.game_api.services.analyze",
-        return_value={"top_moves": [], "algorithm": "mcts", "stats": {}},
-    )
-    def test_service_key_skips_per_ip_limit(
-        self,
-        _mock: Any,
-        configured: str,
-        sent: str | None,
-        expected: list[int],
-        api_client: APIClient,
-    ) -> None:
-        from rest_framework.settings import api_settings
-        from rest_framework.throttling import ScopedRateThrottle
-
-        headers = {} if sent is None else {"HTTP_X_LUCIDTREE_SERVICE_KEY": sent}
-        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "analyze": "2/min"}
-        with (
-            patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates),
-            override_settings(LUCIDTREE_SERVICE_KEY=configured),
-        ):
-            codes = [
-                api_client.post(
-                    "/api/analyze/", _valid_payload(), format="json", **headers
-                ).status_code
-                for _ in range(3)
-            ]
-        assert codes == expected
-
-    @patch("api.game_api.services.load_model")
-    def test_health_not_throttled(self, _load: Any, api_client: APIClient) -> None:
-        for _ in range(40):
-            assert api_client.get("/api/health/").status_code == 200
 
 
 # ---------------------------------------------------------------------------

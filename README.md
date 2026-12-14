@@ -2,6 +2,14 @@
 
 An implementation of Go AI with Neural Network and Monte Carlo Tree Search, similar to AlphaZero.
 
+There is no hosted version: LucidTree runs on your own machine. To use it through the [LucidGo](https://github.com/YianXie/LucidGo) web app, follow LucidGo's quickstart, which sets up both. To run only this API:
+
+```bash
+git clone https://github.com/YianXie/LucidTree && cd LucidTree
+make setup       # install dependencies (uv), download the v1/v2/v3 checkpoints
+make runserver   # API at http://localhost:9000/api/
+```
+
 ## Contents
 
 - [Data and Model Download](#data-and-model-download)
@@ -23,6 +31,7 @@ A checkpoint can also be fetched from the command line. It lands in `models/<nam
 uv run python -m scripts.download_checkpoint               # models/v1.pt, needed by the golden-master tests
 uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
 uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
+uv run python -m scripts.download_checkpoint --model all --skip-existing   # whichever are missing (= make models)
 ```
 
 `data/`, `models/` and `logs/` are gitignored. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each model version.
@@ -45,36 +54,34 @@ uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
 ```bash
 git clone https://github.com/YianXie/LucidTree
 cd LucidTree
-uv sync --dev                                   # create .venv and install all dependencies
-cp src/api/.env.example src/api/.env            # then set ENVIRONMENT=development
-uv run python -m scripts.download_checkpoint    # models/v1.pt, needed by some tests
-uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt, the API's default model
+make setup        # uv sync --dev, download models/v1.pt, v2.pt, v3.pt, migrate
 ```
+
+No `.env` is needed for local use. `models/v3.pt` is the API's default model, and `models/v1.pt` is needed by some tests.
 
 On Linux, `uv sync` installs the CPU-only PyTorch build. To train on an NVIDIA GPU, see the GPU note in [CLAUDE.md](CLAUDE.md).
 
 ### Environment variables
 
-The API reads them from the environment or from a `.env` file (`src/api/.env` is the usual place). [`src/api/.env.example`](src/api/.env.example) lists every one with its default:
+All are optional. The API reads them from the environment or from a `.env` file (`src/api/.env` is the usual place). [`src/api/.env.example`](src/api/.env.example) lists every one with its default:
 
 | Variable                                            | Default             | Purpose                                                                           |
 | --------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
-| `ENVIRONMENT`                                       | `production`        | `development` turns on `DEBUG` and allows a missing `SECRET_KEY`                  |
-| `SECRET_KEY`                                        | none                | Django secret key; required unless `ENVIRONMENT=development`                      |
-| `LUCIDTREE_SERVICE_KEY`                             | empty (off)         | Shared secret that lets LucidGo's backend skip the per-IP rate limit              |
-| `LUCIDTREE_ANALYZE_RATE` / `LUCIDTREE_WINRATE_RATE` | `30/min`            | Per-IP rate limits on `/analyze/` and `/winrate/`                                 |
-| `LUCIDTREE_NUM_PROXIES`                             | `1`                 | Reverse proxies in front of the app, used to find the client IP                   |
-| `LUCIDTREE_MAX_NUM_SIMULATIONS`                     | `5000`              | Cap on MCTS `num_simulations`                                                     |
+| `ENVIRONMENT`                                       | `development`       | `development` turns on `DEBUG`; `production` requires `SECRET_KEY` and HTTPS      |
+| `SECRET_KEY`                                        | none                | Django secret key; required when `ENVIRONMENT=production`                         |
+| `ALLOWED_HOSTS`                                     | empty               | Extra host names to serve, comma-separated (localhost always works)               |
+| `LUCIDTREE_MAX_NUM_SIMULATIONS`                     | `20000`             | Cap on MCTS `num_simulations`                                                     |
 | `LUCIDTREE_MAX_MINIMAX_DEPTH`                       | `3`                 | Cap on minimax `depth`                                                            |
 | `LUCIDTREE_MAX_TOP_MOVES`                           | `20`                | Cap on `include_top_moves`                                                        |
 | `LUCIDTREE_MAX_MOVES`                               | `1000`              | Cap on the length of the move list                                                |
-| `LUCIDTREE_REQUEST_TIME_BUDGET_MS`                  | `20000`             | Wall-clock budget per `/analyze/` request (keep it under gunicorn's 30 s timeout) |
+| `LUCIDTREE_REQUEST_TIME_BUDGET_MS`                  | `100000`            | Wall-clock budget per `/analyze/` request (keep it under LucidGo's `API_TIMEOUT`) |
 | `SECURE_SSL_REDIRECT` / `SECURE_HSTS_SECONDS`       | `true` / `31536000` | HTTPS hardening, production only                                                  |
 
 ### Everyday commands
 
 ```bash
 make runserver     # API at http://localhost:9000/api/
+make models        # download any missing checkpoints (v1, v2, v3)
 make test          # pytest
 make format        # ruff import sort + ruff format
 make ci-local      # everything CI runs: ruff, ruff format --check, ty, pip-audit, pytest
@@ -120,10 +127,10 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 Notes on `/analyze/`:
 
 - Only 19×19 boards are supported; there is no board-size field.
-- `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v1`).
+- `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
-- Limits are listed under [Environment variables](#environment-variables). A backend that proxies many users from one IP (LucidGo) can skip the per-IP limit by sending `LUCIDTREE_SERVICE_KEY` in an `X-LucidTree-Service-Key` header; it should then rate-limit its own users.
+- Limits are listed under [Environment variables](#environment-variables). There is no rate limiting: the API is meant to run on your own machine.
 - Winrates are percentages for both colours: `{"black": …, "white": …}`.
 
 <details>
@@ -303,7 +310,7 @@ uv run pytest tests/test_board_rules.py -v        # one file
 uv run pytest tests/test_board_rules.py::test_function -v  # one test
 ```
 
-Tests that need `models/v1.pt` (the golden master among them) skip when it is missing, as they do in CI. The Django settings need `ENVIRONMENT=development` (or a `SECRET_KEY`), which `src/api/.env` provides once it is set up. New test files go in `tests/` and are named `test_*.py` or `*_test.py`.
+Tests that need `models/v1.pt` (the golden master among them) skip when it is missing, as they do in CI. New test files go in `tests/` and are named `test_*.py` or `*_test.py`.
 
 ## CI/CD
 
