@@ -221,6 +221,11 @@ def run(
         for split in SPLITS
     }
 
+    if not config.referee:
+        log(
+            "warning: no --referee, so games that end in passes are scored by the "
+            "naive count (dead stones count as alive)"
+        )
     ctx = mp.get_context("spawn")
     remaining = ctx.Value("i", config.games)
     results = ctx.Queue()

@@ -8,14 +8,18 @@ limit on ko captures). Everything self-play adds happens outside the search:
 
 - **Root noise.** Full searches add Dirichlet noise to the root priors
   (``MCTS.run``'s opt-in ``dirichlet_alpha``/``dirichlet_epsilon``).
-- **Visit sampling.** The first ``sample_moves`` moves are sampled in proportion
-  to the root visits; later moves take the most-visited move.
+- **Visit sampling.** The first ``sample_moves`` moves are sampled from the root
+  visits raised to ``1 / sample_temperature`` (below 1 keeps the variety but
+  rarely picks a move the search barely looked at); later moves take the
+  most-visited move.
 - **Playout cap randomization** (as in KataGo). Each move gets a full search
   (``full_sims``, with noise) with probability ``full_prob``, else a fast one
   (``fast_sims``, no noise). Only full-search positions are meant to train the
   policy (``full_search`` = 1); every position trains the value.
-- **Resigning.** A side resigns when the root value says its winrate has been
-  below ``resign_threshold`` for ``resign_consecutive`` of its moves in a row.
+- **Resigning.** From move ``resign_min_moves`` on, a side resigns when the root
+  value says its winrate has been below ``resign_threshold`` for
+  ``resign_consecutive`` of its moves in a row. Opening evaluations are too
+  unreliable to end a game on.
   A ``no_resign_prob`` share of games never resigns, to measure how often a
   resignation would have been wrong.
 
@@ -56,10 +60,12 @@ class SelfPlayConfig:
     dirichlet_alpha: float = 0.03
     dirichlet_epsilon: float = 0.25
     sample_moves: int = 30
+    sample_temperature: float = 0.8
     komi: float = 7.5
     rules: str = "chinese"
     resign_threshold: float = 0.05
     resign_consecutive: int = 3
+    resign_min_moves: int = 60
     no_resign_prob: float = 0.1
     max_moves: int = 450
     top_k: int = 32
@@ -73,6 +79,8 @@ class SelfPlayConfig:
             raise ValueError("full_prob must be in [0, 1]")
         if not 0.0 <= self.no_resign_prob <= 1.0:
             raise ValueError("no_resign_prob must be in [0, 1]")
+        if self.sample_temperature <= 0.0:
+            raise ValueError("sample_temperature must be positive")
         if self.full_sims < 1 or self.fast_sims < 1:
             raise ValueError("simulation counts must be at least 1")
         if not 1 <= self.top_k <= PASS_INDEX + 1:
@@ -194,6 +202,7 @@ def play_game(
         GameRecord: the positions and the result
     """
     picker.reset()
+    picker.sample_temperature = config.sample_temperature
     board = new_board()
     record = GameRecord(resign_enabled=bool(rng.random() >= config.no_resign_prob))
     low_streak = {BLACK_COLOR: 0, -BLACK_COLOR: 0}
@@ -226,8 +235,11 @@ def play_game(
         record.root_value.append(value)
 
         winrate = (value + 1.0) / 2.0
+        can_resign = len(record.moves) >= config.resign_min_moves
         low_streak[color] = (
-            low_streak[color] + 1 if winrate < config.resign_threshold else 0
+            low_streak[color] + 1
+            if can_resign and winrate < config.resign_threshold
+            else 0
         )
         if (
             config.resign_threshold > 0.0
@@ -257,7 +269,7 @@ def play_game(
         record.scored_by = "referee"
     else:
         record.winner, record.score = naive_result(board, config.komi, config.rules)
-        record.scored_by = "naive"
+        record.scored_by = "naive" if score_game is None else "naive (referee failed)"
     return record
 
 
