@@ -67,6 +67,8 @@ class SelfPlayConfig:
     avoid_repetition: bool = True
     max_ko_captures: int = 8
     generation: int = 0
+    # Network evaluations kept for the whole game (see NetworkPicker); 0 = off.
+    nn_cache_size: int = 20_000
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.full_prob <= 1.0:
@@ -75,6 +77,8 @@ class SelfPlayConfig:
             raise ValueError("no_resign_prob must be in [0, 1]")
         if self.full_sims < 1 or self.fast_sims < 1:
             raise ValueError("simulation counts must be at least 1")
+        if self.nn_cache_size < 0:
+            raise ValueError("nn_cache_size must be >= 0")
         if not 1 <= self.top_k <= PASS_INDEX + 1:
             raise ValueError(f"top_k must be in 1..{PASS_INDEX + 1}")
 
@@ -91,6 +95,8 @@ class GameRecord:
     pi_prob: list[np.ndarray] = field(default_factory=list)
     full_search: list[bool] = field(default_factory=list)
     root_value: list[float] = field(default_factory=list)
+    nn_evaluations: int = 0  # network evaluations requested by the searches
+    nn_cache_hits: int = 0  # of those, answered from the cache
     winner: int | None = None  # BLACK_COLOR, WHITE_COLOR or None (draw)
     score: str = ""  # "B+R", "W+3.5", "0"
     reason: str = ""  # "resign", "two passes", "move cap"
@@ -117,6 +123,8 @@ class GameRecord:
                 None if self.would_resign is None else self.would_resign[1]
             ),
             "false_resign": false_resign,
+            "nn_evaluations": self.nn_evaluations,
+            "nn_cache_hits": self.nn_cache_hits,
         }
 
 
@@ -136,6 +144,7 @@ def make_picker(
         avoid_repetition=config.avoid_repetition,
         max_ko_captures=config.max_ko_captures,
         seed=seed,
+        nn_cache_size=config.nn_cache_size,
     )
 
 
@@ -214,6 +223,8 @@ def play_game(
         choice = picker.pick(board, config.komi, config.rules)
         root = picker.last_root
         assert root is not None  # noqa: S101 - set by every MCTS pick
+        record.nn_evaluations += picker.last_cache_stats.get("evaluations", 0)
+        record.nn_cache_hits += picker.last_cache_stats.get("hits", 0)
 
         idx, prob, best = soft_target(root.N, root.legal_mask, config.top_k)
         value = root_value(root.N, root.W)

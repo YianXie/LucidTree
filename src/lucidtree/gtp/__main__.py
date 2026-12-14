@@ -91,6 +91,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="stop retaking a ko once it has seen this many captures, so games "
         "end instead of cycling through several kos; 0 = no limit (default: 8)",
     )
+    parser.add_argument(
+        "--nn-cache-size",
+        type=int,
+        default=0,
+        help="keep up to this many network evaluations for the whole game, so "
+        "a search reuses the previous move's subtree; moves are unchanged, "
+        "only faster (~1.5 KB each; 0 = a fresh cache per search, default)",
+    )
     parser.add_argument("--komi", type=float, default=KOMI)
     parser.add_argument(
         "--rules",
@@ -122,6 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         pass_when_settled=args.pass_when_settled,
         avoid_repetition=args.avoid_repetition,
         max_ko_captures=args.max_ko_captures,
+        nn_cache_size=args.nn_cache_size,
     )
     GtpEngine(picker, komi=args.komi, rules=args.rules).run()
 

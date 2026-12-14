@@ -217,6 +217,10 @@ MCTS specifics worth knowing before touching it:
   board and 1-3% once stones are down. `snapshot_powers_of_two` (default `False`) records
   `root.N` at 1, 2, 4, ... into `root.snapshots`, so one run to N_max yields every smaller
   budget. `MCTS.cache_stats` holds the last run's hit counts.
+  `nn_cache` (default `None`) passes a caller-owned cache instead, e.g. one per game:
+  `NetworkPicker(nn_cache_size=N)` keeps it across moves (FIFO-trimmed to N entries between
+  searches, cleared on `reset`), so a search reuses the evaluations of the previous move's
+  subtree with identical results. Self-play defaults to 20,000 (`--nn-cache-size`), GTP to 0.
 - Virtual loss, batched leaf evaluation and tree reuse are all deliberately absent: each
   changes which node gets selected, i.e. changes the algorithm.
 
