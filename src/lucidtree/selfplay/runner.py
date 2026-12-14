@@ -67,39 +67,79 @@ def resolve_model_path(model: str) -> Path:
     return Path("models") / f"{model}.pt"
 
 
-def _referee_scorer(command: str) -> Any:
-    """A scorer that asks a GTP engine (GnuGo) for final_score, or None on failure."""
-    from lucidtree.gtp.engine import GtpError
-    from lucidtree.gtp.match import EngineError, GtpClient, parse_final_score
+class RefereeScorer:
+    """
+    Scores finished games with a GTP engine's ``final_score`` (GnuGo removes
+    dead stones). Returns None when the engine fails, and keeps the reason in
+    `last_error` so the game record can say why.
+    """
 
-    state: dict[str, GtpClient | None] = {"client": None}
+    def __init__(self, command: str, timeout: float = 120.0) -> None:
+        self.command = command
+        self.timeout = timeout
+        self.last_error: str | None = None
+        self._client: Any = None
 
-    def score(
-        board: Any, moves: list[str], komi: float
+    def __call__(
+        self, board: Any, moves: list[str], komi: float
     ) -> tuple[int | None, str] | None:
+        from lucidtree.gtp.engine import GtpError
+        from lucidtree.gtp.match import EngineError, GtpClient, parse_final_score
+
+        self.last_error = None
+        step = "starting the referee"
         try:
-            client = state["client"]
-            if client is None or not client.alive:
-                client = GtpClient(command, name="referee", timeout=120.0)
-                state["client"] = client
-            client.send(f"boardsize {BOARD_SIZE}")
-            client.send("clear_board")
-            client.send(f"komi {komi:g}")
-            for entry in moves:
-                client.send(f"play {entry}")
-            letter, text = parse_final_score(client.send("final_score"))
-        except (GtpError, EngineError, ValueError, OSError):
-            client = state["client"]
-            if client is not None:
-                client.close()
-            state["client"] = None
+            if self._client is None or not self._client.alive:
+                self._client = GtpClient(
+                    self.command, name="referee", timeout=self.timeout
+                )
+            step = "setting up the board"
+            self._client.send(f"boardsize {BOARD_SIZE}")
+            self._client.send("clear_board")
+            self._client.send(f"komi {komi:g}")
+            for number, entry in enumerate(moves, start=1):
+                step = f"move {number} ({entry})"
+                self._client.send(f"play {entry}")
+            step = "final_score"
+            letter, text = parse_final_score(self._client.send("final_score"))
+        except (GtpError, EngineError, ValueError, OSError) as exc:
+            self.last_error = f"{step}: {type(exc).__name__}: {exc}"
+            self.close()
             return None
         winner = (
             None if letter is None else BLACK_COLOR if letter == "B" else -BLACK_COLOR
         )
         return winner, text
 
-    return score
+    def check(self) -> None:
+        """
+        Start the engine and make it play a move, so a bad --referee command
+        fails at once instead of after hours of self-play. (Scoring itself is
+        not tried: GnuGo can take minutes on an unfinished board.)
+
+        Raises:
+            RuntimeError: if the referee does not start or answer
+        """
+        from lucidtree.gtp.engine import GtpError
+        from lucidtree.gtp.match import EngineError, GtpClient
+
+        try:
+            client = GtpClient(self.command, name="referee", timeout=self.timeout)
+            try:
+                client.send(f"boardsize {BOARD_SIZE}")
+                client.send("clear_board")
+                client.send("play B D4")
+            finally:
+                client.close()
+        except (GtpError, EngineError, OSError) as exc:
+            raise RuntimeError(
+                f"--referee {self.command!r} does not work: {type(exc).__name__}: {exc}"
+            ) from exc
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+        self._client = None
 
 
 def _worker(
@@ -125,7 +165,7 @@ def _worker(
         np.random.seed(seed % 2**32)  # Dirichlet noise uses the global NumPy RNG
         rng = np.random.default_rng((config.seed, worker_id))
         picker = make_picker(model, device, selfplay, seed=seed)
-        scorer = _referee_scorer(config.referee) if config.referee else None
+        scorer = RefereeScorer(config.referee) if config.referee else None
         while True:
             with remaining.get_lock():
                 if remaining.value <= 0:
@@ -170,6 +210,7 @@ def summarize(summaries: list[dict[str, Any]], seconds: float) -> dict[str, Any]
     decided = [s for s in summaries if s["winner"] is not None]
     no_resign = [s for s in summaries if s["false_resign"] is not None]
     false_resigns = sum(1 for s in no_resign if s["false_resign"])
+    referee_errors = [s["referee_error"] for s in summaries if s.get("referee_error")]
     evaluations = sum(s.get("nn_evaluations", 0) for s in summaries)
     hits = sum(s.get("nn_cache_hits", 0) for s in summaries)
     return {
@@ -186,6 +227,9 @@ def summarize(summaries: list[dict[str, Any]], seconds: float) -> dict[str, Any]
         ),
         "no_resign_games_checked": len(no_resign),
         "false_resign_rate": (false_resigns / len(no_resign)) if no_resign else None,
+        "false_resigns": false_resigns,
+        "referee_failures": len(referee_errors),
+        "first_referee_error": referee_errors[0] if referee_errors else None,
         "nn_cache_hit_rate": (hits / evaluations) if evaluations else None,
         "seconds": seconds,
         "games_per_day": games * 86_400 / seconds if seconds > 0 else None,
@@ -224,7 +268,9 @@ def run(
         for split in SPLITS
     }
 
-    if not config.referee:
+    if config.referee:
+        RefereeScorer(config.referee).check()
+    else:
         log(
             "warning: no --referee, so games that end in passes are scored by the "
             "naive count (dead stones count as alive)"

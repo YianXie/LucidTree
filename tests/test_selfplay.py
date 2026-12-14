@@ -170,6 +170,7 @@ def test_playout_caps_mark_full_searches(tiny_model: ResNetPolicyValueNetwork) -
 def test_resigns_when_enabled(tiny_model: ResNetPolicyValueNetwork) -> None:
     config = fast_config(
         resign_threshold=1.01,
+        full_prob=1.0,
         resign_consecutive=1,
         no_resign_prob=0.0,
         resign_min_moves=0,
@@ -187,6 +188,7 @@ def test_no_resign_game_records_would_resign(
 ) -> None:
     config = fast_config(
         resign_threshold=1.01,
+        full_prob=1.0,
         resign_consecutive=1,
         no_resign_prob=1.0,
         resign_min_moves=0,
@@ -285,23 +287,56 @@ for line in sys.stdin:
 def test_referee_scorer_talks_gtp(tmp_path: Path) -> None:
     import sys
 
-    from lucidtree.selfplay.runner import _referee_scorer
+    from lucidtree.selfplay.runner import RefereeScorer
 
     script = tmp_path / "referee.py"
     script.write_text(FAKE_REFEREE)
-    score = _referee_scorer(f"{sys.executable} {script}")
-    assert score(new_board(), ["B D4", "W pass", "B pass"], 7.5) == (
-        BLACK_COLOR,
-        "B+3.5",
-    )
+    score = RefereeScorer(f"{sys.executable} {script}")
+    score.check()
+    moves = ["B D4", "W pass", "B pass"]
+    assert score(new_board(), moves, 7.5) == (BLACK_COLOR, "B+3.5")
+    assert score(new_board(), moves, 7.5) == (BLACK_COLOR, "B+3.5")  # reused
+    assert score.last_error is None
+    score.close()
 
-    broken = _referee_scorer(f"{sys.executable} {tmp_path / 'missing.py'}")
+    broken = RefereeScorer(f"{sys.executable} {tmp_path / 'missing.py'}")
     assert broken(new_board(), ["B D4"], 7.5) is None
+    assert broken.last_error is not None
+    with pytest.raises(RuntimeError, match="does not work"):
+        broken.check()
+
+
+def test_failed_referee_error_is_recorded(
+    tiny_model: ResNetPolicyValueNetwork,
+) -> None:
+    class Failing:
+        last_error = "final_score: EngineError: referee exited"
+
+        def __call__(self, *_):
+            return None
+
+    record = play(tiny_model, fast_config(resign_threshold=0.0), score_game=Failing())
+    assert record.scored_by == "naive (referee failed)"
+    assert record.summary()["referee_error"] == Failing.last_error
+
+
+def test_fast_searches_never_resign(tiny_model: ResNetPolicyValueNetwork) -> None:
+    config = fast_config(
+        resign_threshold=1.01,
+        full_prob=0.0,
+        resign_consecutive=1,
+        no_resign_prob=0.0,
+        resign_min_moves=0,
+    )
+    record = play(tiny_model, config)
+    assert record.reason != "resign"
+    assert record.would_resign is None
 
 
 def test_no_resigning_before_min_moves(tiny_model: ResNetPolicyValueNetwork) -> None:
     config = fast_config(
         resign_threshold=1.01,
+        full_prob=1.0,
         resign_consecutive=1,
         no_resign_prob=0.0,
         resign_min_moves=10,

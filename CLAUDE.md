@@ -255,13 +255,16 @@ only adds things outside the search: root Dirichlet noise via `NetworkPicker.sea
 (empty by default, so GTP/matches are unchanged), visit sampling for the first 30 moves at
 temperature 0.8 (`NetworkPicker.sample_temperature`, default 1.0 = proportional), playout cap
 randomization (25% of moves at 400 sims with noise, the rest at 80 without), and resigning from
-the root value (not before move 60: at temperature 1 with no floor, most trial games resigned
-within ~30 moves) with 10% no-resign games to measure false resigns. Extra shard arrays:
+the root value of full searches only (not before move 60: at temperature 1 with no floor, most
+trial games resigned within ~30 moves) with 20% no-resign games to measure false resigns. Extra shard arrays:
 `pi_idx`/`pi_prob` (top-32 visit distribution), `full_search` (only those should train the
 policy), `generation`; `y_policy` is the most-visited move and `y_search_value` the root value.
 `selfplay` = 2 for these games, so the trainer's kata1 komi mask (`selfplay` == 1) skips them.
 Games ending in passes or at the 450-move cap are scored by `--referee` (GnuGo `final_score`),
-else by the naive count (`scored_by` says which, including "naive (referee failed)"). The trainer does not read the soft targets yet (plan phase 2).
+else by the naive count (`scored_by` says which, including "naive (referee failed)" with the
+reason in `referee_error`). `RefereeScorer.check()` starts the referee and plays a move before any game, so a
+broken `--referee` command fails at once. Homebrew's arm64 GnuGo asserts during scoring: use a source
+build (`CFLAGS="-O0 -g -fno-strict-aliasing"`). The trainer does not read the soft targets yet (plan phase 2).
 
 ### REST API (`src/api/`)
 
