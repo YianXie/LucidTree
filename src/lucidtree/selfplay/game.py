@@ -17,9 +17,9 @@ limit on ko captures). Everything self-play adds happens outside the search:
   (``fast_sims``, no noise). Only full-search positions are meant to train the
   policy (``full_search`` = 1); every position trains the value.
 - **Resigning.** From move ``resign_min_moves`` on, a side resigns when the root
-  value says its winrate has been below ``resign_threshold`` for
-  ``resign_consecutive`` of its moves in a row. Opening evaluations are too
-  unreliable to end a game on.
+  value of its full searches has put its winrate below ``resign_threshold``
+  ``resign_consecutive`` times in a row (fast searches are too noisy to count).
+  Opening evaluations are too unreliable to end a game on.
   A ``no_resign_prob`` share of games never resigns, to measure how often a
   resignation would have been wrong.
 
@@ -66,7 +66,7 @@ class SelfPlayConfig:
     resign_threshold: float = 0.05
     resign_consecutive: int = 3
     resign_min_moves: int = 60
-    no_resign_prob: float = 0.1
+    no_resign_prob: float = 0.2
     max_moves: int = 450
     top_k: int = 32
     pass_when_settled: bool = True
@@ -105,7 +105,8 @@ class GameRecord:
     resign_enabled: bool = True
     # First (color, move number) that would have resigned, in any game.
     would_resign: tuple[int, int] | None = None
-    scored_by: str = ""  # "resign", "referee", "naive"
+    scored_by: str = ""  # "resign", "referee", "naive", "naive (referee failed)"
+    referee_error: str | None = None
 
     def summary(self) -> dict[str, Any]:
         """One JSON-friendly line for games.jsonl."""
@@ -125,6 +126,7 @@ class GameRecord:
                 None if self.would_resign is None else self.would_resign[1]
             ),
             "false_resign": false_resign,
+            "referee_error": self.referee_error,
         }
 
 
@@ -235,12 +237,12 @@ def play_game(
         record.root_value.append(value)
 
         winrate = (value + 1.0) / 2.0
-        can_resign = len(record.moves) >= config.resign_min_moves
-        low_streak[color] = (
-            low_streak[color] + 1
-            if can_resign and winrate < config.resign_threshold
-            else 0
-        )
+        # Only full searches count: an 80-simulation value is too noisy to end
+        # a game on. Fast moves neither extend nor break the streak.
+        if full and len(record.moves) >= config.resign_min_moves:
+            low_streak[color] = (
+                low_streak[color] + 1 if winrate < config.resign_threshold else 0
+            )
         if (
             config.resign_threshold > 0.0
             and low_streak[color] >= config.resign_consecutive
@@ -270,6 +272,7 @@ def play_game(
     else:
         record.winner, record.score = naive_result(board, config.komi, config.rules)
         record.scored_by = "naive" if score_game is None else "naive (referee failed)"
+        record.referee_error = getattr(score_game, "last_error", None)
     return record
 
 
