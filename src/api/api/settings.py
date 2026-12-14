@@ -9,7 +9,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 dotenv.load_dotenv()
 
 
-ENVIRONMENT = os.environ.get("ENVIRONMENT", "production")
+# LucidTree is meant to run locally, so "development" is the default. Set
+# ENVIRONMENT=production (plus SECRET_KEY) only to expose it on a network.
+ENVIRONMENT = os.environ.get("ENVIRONMENT") or "development"
 
 if ENVIRONMENT == "development":
     SECRET_KEY = os.environ.get(
@@ -27,7 +29,7 @@ if ENVIRONMENT == "development":
 else:
     DEBUG = False
 
-    # HTTPS hardening for production. Render terminates TLS at its proxy and
+    # HTTPS hardening for production, behind a TLS-terminating proxy that
     # forwards the original scheme in X-Forwarded-Proto.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "true") == "true"
@@ -40,8 +42,7 @@ else:
 ALLOWED_HOSTS: list[str] = [
     "localhost",
     "127.0.0.1",
-    "lucidtree.onrender.com",
-    "api.lucidtree.org",
+    *[h for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h],
 ]
 
 
@@ -68,17 +69,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",
 ]
-
-STORAGES = {
-    "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
-    },
-    "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
-    },
-}
 
 ROOT_URLCONF = "api.api.urls"
 
@@ -155,14 +146,14 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:8000",
     "http://127.0.0.1:8000",
-    "https://lucidtree.onrender.com",
-    "https://api.lucidtree.org",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
 ]
 
 CORS_ALLOW_CREDENTIALS = True
 
 
-# Request limits for the public, unauthenticated analysis API.
+# Request limits for the unauthenticated analysis API.
 # Each can be overridden with an environment variable of the same name.
 
 
@@ -173,7 +164,7 @@ def _env_int(name: str, default: int) -> int:
 
 LUCIDTREE_LIMITS = {
     # Upper bound on params.num_simulations for MCTS.
-    "MAX_NUM_SIMULATIONS": _env_int("LUCIDTREE_MAX_NUM_SIMULATIONS", 5000),
+    "MAX_NUM_SIMULATIONS": _env_int("LUCIDTREE_MAX_NUM_SIMULATIONS", 20_000),
     # Upper bound on params.depth for minimax.
     "MAX_MINIMAX_DEPTH": _env_int("LUCIDTREE_MAX_MINIMAX_DEPTH", 3),
     # Upper bound on output.include_top_moves.
@@ -181,26 +172,6 @@ LUCIDTREE_LIMITS = {
     # Upper bound on the length of the moves list (/analyze and /winrate).
     "MAX_MOVES": _env_int("LUCIDTREE_MAX_MOVES", 1000),
     # Wall-clock budget for one /analyze request, prediction graphs included.
-    # Keep it below the gunicorn worker timeout (30 s by default).
-    "REQUEST_TIME_BUDGET_MS": _env_int("LUCIDTREE_REQUEST_TIME_BUDGET_MS", 20_000),
-}
-
-
-# Rate limiting (per client IP) for the expensive endpoints.
-
-# Shared secret for a trusted backend (LucidGo). Requests that send it in the
-# X-LucidTree-Service-Key header skip the per-IP rate limit, because all of
-# that backend's users reach LucidTree from one IP; the backend applies its own
-# per-user limits instead. Empty (the default) disables the exemption.
-LUCIDTREE_SERVICE_KEY = os.environ.get("LUCIDTREE_SERVICE_KEY", "")
-
-REST_FRAMEWORK = {
-    "DEFAULT_THROTTLE_RATES": {
-        "analyze": os.environ.get("LUCIDTREE_ANALYZE_RATE", "30/min"),
-        "winrate": os.environ.get("LUCIDTREE_WINRATE_RATE", "30/min"),
-    },
-    # Number of reverse proxies in front of the app; DRF then takes the client
-    # IP from that position in X-Forwarded-For instead of trusting the whole
-    # (client-controlled) header. Set it to match the hosting setup.
-    "NUM_PROXIES": _env_int("LUCIDTREE_NUM_PROXIES", 1),
+    # Keep it below LucidGo's API_TIMEOUT (120 s by default).
+    "REQUEST_TIME_BUDGET_MS": _env_int("LUCIDTREE_REQUEST_TIME_BUDGET_MS", 100_000),
 }

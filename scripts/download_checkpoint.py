@@ -3,14 +3,14 @@ Download a pretrained checkpoint from Hugging Face into models/<name>.pt.
 
 The checkpoints live in the model repo https://huggingface.co/YianXie/LucidTree.
 By default this fetches v1 (the golden-master tests need it); `--model v2` or
-`--model v3` fetches another version. The API serves v3 by default, and
-`render-build.sh` fetches all three.
+`--model v3` fetches another version, and `--model all` fetches every one.
+The API serves v3 by default.
 
 The file is fetched to a temporary path, checked, and only then moved into
 place, so a failed or bogus download (for example an HTML error page) never
 replaces a working checkpoint.
-Any failure exits non-zero, which fails `render-build.sh` (it runs with
-`set -e`) instead of deploying a server that cannot load its model.
+Any failure exits non-zero, so a setup script stops instead of starting a
+server that cannot load its model.
 """
 
 import argparse
@@ -126,18 +126,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--model",
-        choices=MODEL_NAMES,
+        choices=(*MODEL_NAMES, "all"),
         default=DEFAULT_MODEL,
-        help=f"which checkpoint to fetch (default: {DEFAULT_MODEL})",
+        help=f"which checkpoint to fetch, or all of them (default: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="leave a checkpoint that is already in models/ alone",
     )
     args = parser.parse_args(argv)
-    dest = checkpoint_path(args.model)
-    try:
-        download_checkpoint(checkpoint_url(args.model), dest)
-    except Exception as e:
-        print(f"Checkpoint download failed: {e}", file=sys.stderr)
-        return 1
-    print(f"Downloaded checkpoint to {dest}")
+    names = MODEL_NAMES if args.model == "all" else (args.model,)
+    for name in names:
+        dest = checkpoint_path(name)
+        if args.skip_existing and dest.exists():
+            print(f"{dest} already exists; skipping")
+            continue
+        print(f"Downloading {name} (~20 MB) to {dest}...")
+        try:
+            download_checkpoint(checkpoint_url(name), dest)
+        except Exception as e:
+            print(f"Checkpoint download failed: {e}", file=sys.stderr)
+            return 1
+        print(f"Downloaded checkpoint to {dest}")
     return 0
 
 

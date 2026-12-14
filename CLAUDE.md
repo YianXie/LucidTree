@@ -37,9 +37,10 @@ uv run python -m api.manage makemigrations
 uv run python -m api.manage migrate
 
 # Download a pretrained checkpoint from huggingface.co/YianXie/LucidTree into models/
-# (models/ is gitignored; default v1, `--model v2` or `--model v3` for the others; the API serves v3 by default and render-build.sh fetches all three). Validates the file and exits
-# non-zero on a bad download (fails the Render build).
+# (models/ is gitignored; default v1, `--model v2`/`v3`/`all` for the others, `--skip-existing` keeps files
+# already there; the API serves v3 by default). Validates the file and exits non-zero on a bad download.
 uv run python -m scripts.download_checkpoint
+make setup    # uv sync --dev + download v1/v2/v3 (skipping existing) + migrate; `make models` = downloads only
 
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
@@ -112,7 +113,6 @@ models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by down
 figures/          # Training plots
 logs/             # dataset.log, training.log (gitignored)
 MODEL_VERSIONS.md # what changed in each model version (v1, v2, v3, ...)
-render-build.sh   # Render deploy build: collectstatic, migrate, download checkpoint
 ```
 
 ### Neural Network (`lucidtree.nn`)
@@ -276,22 +276,19 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
   (`models/<name>.pt`, default `v3` = `agent.DEFAULT_MODEL_NAME`; a name that is not on the server is a 400).
 - `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3"}`: the `models/*.pt` checkpoints
-  on this server, i.e. what `params.model` accepts. Not throttled. LucidGo's model picker reads it.
+  on this server, i.e. what `params.model` accepts. LucidGo's model picker reads it.
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 
-`/analyze/` and `/winrate/` are rate-limited per IP (`throttling.ServiceAwareScopedRateThrottle`,
-a DRF `ScopedRateThrottle`), except for requests whose `X-LucidTree-Service-Key` header matches
-`LUCIDTREE_SERVICE_KEY`: LucidGo's backend sends all its users' requests from one IP and throttles
-per user itself. There is no `/admin/`. All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
+There is no hosted deployment: the API runs on the user's own machine, so nothing is rate-limited.
+There is no `/admin/`. All three views are unauthenticated (`authentication_classes`/`permission_classes` empty).
 Flow: `views.py` → `services.analyze()` / `services.winrate()` → builds a `Board` from the move
 list → runs the selected algorithm → serializes results. `BadRequestError` maps to HTTP 400;
 anything else is logged and returns HTTP 500.
 
 Django settings use SQLite unconditionally (`src/api/api/settings.py`); there is no Postgres
-driver or `DATABASE_URL` handling. Production serving uses gunicorn + whitenoise
-(see `render-build.sh`); CORS/ALLOWED_HOSTS are hardcoded for localhost,
-`lucidtree.onrender.com`, and `api.lucidtree.org`.
+driver or `DATABASE_URL` handling. ALLOWED_HOSTS is localhost plus the comma-separated
+`ALLOWED_HOSTS` env var; CORS allows localhost:8000 and :5173.
 
 ### Board Coordinate System
 
@@ -308,10 +305,6 @@ Key constants (in `src/lucidtree/constants.py`): `BOARD_SIZE=19`, `KOMI=7.5`, `R
 
 ### Environment Variables
 
-Copy `src/api/.env.example` to `src/api/.env`:
-```
-ENVIRONMENT=""     # "development" for local dev; anything else (default) is treated as production
-SECRET_KEY=""      # required unless ENVIRONMENT=development, which falls back to an insecure dev key
-```
-`ENVIRONMENT=development` also turns on `DEBUG`. `LUCIDTREE_SERVICE_KEY` (optional) is the shared
-secret LucidGo's backend sends to skip the per-IP rate limit; set the same value on both services.
+All optional (`src/api/.env.example` lists them). `ENVIRONMENT` defaults to `development`
+(`DEBUG` on, insecure fallback `SECRET_KEY`); `production` requires `SECRET_KEY` and turns on HTTPS
+hardening.
