@@ -89,3 +89,23 @@ def test_main_downloads_named_model_from_hugging_face(name: str) -> None:
         f"https://huggingface.co/YianXie/LucidTree/resolve/main/{name}.pt",
         Path("models") / f"{name}.pt",
     )
+
+
+def test_main_all_downloads_every_model() -> None:
+    with patch.object(dl, "download_checkpoint") as download:
+        assert dl.main(["--model", "all"]) == 0
+    assert [c.args[1] for c in download.call_args_list] == [
+        Path("models") / f"{name}.pt" for name in dl.MODEL_NAMES
+    ]
+
+
+def test_main_skip_existing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "v1.pt").write_bytes(b"x")
+    with patch.object(dl, "download_checkpoint") as download:
+        assert dl.main(["--model", "all", "--skip-existing"]) == 0
+    assert [c.args[1] for c in download.call_args_list] == [
+        Path("models") / "v2.pt",
+        Path("models") / "v3.pt",
+    ]

@@ -14,7 +14,6 @@ from api.game_api.serializers import (
     WinrateRequestSerializer,
     WinrateResponseSerializer,
 )
-from api.game_api.throttling import ServiceAwareScopedRateThrottle
 from lucidtree.go.exceptions import BadRequestError
 
 # fmt: on
@@ -53,8 +52,6 @@ class ModelsView(APIView):
 class AnalyzeView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
-    throttle_classes = [ServiceAwareScopedRateThrottle]
-    throttle_scope = "analyze"
 
     def post(self, request: Request) -> Response:
         request_serializer = AnalyzeRequestSerializer(data=request.data)
@@ -80,8 +77,6 @@ class AnalyzeView(APIView):
 class WinrateView(APIView):
     authentication_classes: list[Any] = []
     permission_classes: list[Any] = []
-    throttle_classes = [ServiceAwareScopedRateThrottle]
-    throttle_scope = "winrate"
 
     def post(self, request: Request) -> Response:
         request_serializer = WinrateRequestSerializer(data=request.data)

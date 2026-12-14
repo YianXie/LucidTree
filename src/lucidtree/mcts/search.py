@@ -69,6 +69,15 @@ class MCTS:
                 1, 2, 4, ... simulations into `root.snapshots`, so a single
                 run to N_max yields the visit counts for every smaller budget.
                 Off by default so the ordinary code path is untouched.
+
+                `nn_cache` (default None) is a caller-owned evaluation cache
+                (an `EvalCache` dict) to use instead of a fresh per-search
+                one, e.g. one cache for a whole game: the next search starts
+                inside the subtree this one explored, and its positions encode
+                to the same bytes, so their evaluations are reused. A hit
+                returns exactly what the forward pass would, so the tree is
+                unchanged. The caller bounds its size (between searches).
+                Takes precedence over `use_nn_cache`.
         """
         num_simulations = kwargs.get("num_simulations", 1000)
         c_puct = kwargs.get("c_puct", 1.5)
@@ -80,6 +89,7 @@ class MCTS:
         policy_weight = kwargs.get("policy_weight", 1.0)
         use_nn_cache = kwargs.get("use_nn_cache", True)
         snapshot_powers_of_two = kwargs.get("snapshot_powers_of_two", False)
+        shared_cache: EvalCache | None = kwargs.get("nn_cache")
 
         if to_play.opponent is None or to_play.opponent.opponent is None:
             raise RuntimeError("Player argument missing `opponent` attribute")
@@ -94,7 +104,12 @@ class MCTS:
 
         # Scoped to this search: discarded on return, so it can neither grow
         # without bound nor leak evaluations between positions.
-        cache: EvalCache | None = {} if use_nn_cache else None
+        cache: EvalCache | None
+        if shared_cache is not None:
+            cache = shared_cache
+        else:
+            cache = {} if use_nn_cache else None
+        cache_size_before = len(cache) if cache is not None else 0
         evaluations = 0
 
         root = Node(
@@ -194,7 +209,9 @@ class MCTS:
         self.simulations_run = simulations_run
         root.snapshots = snapshots if snapshot_powers_of_two else None
 
-        unique = len(cache) if cache is not None else evaluations
+        # New entries are this search's forward passes; with a shared cache,
+        # hits include positions evaluated by earlier searches.
+        unique = len(cache) - cache_size_before if cache is not None else evaluations
         hits = evaluations - unique
         self.cache_stats = {
             "evaluations": evaluations,

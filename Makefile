@@ -1,14 +1,25 @@
-.PHONY: help install test format ci-local runserver clean
+.PHONY: help setup models install test format ci-local runserver clean
 
 # Default target
 help:
 	@echo "Available commands:"
+	@echo "  setup        - Install dependencies and download the models (run once)"
+	@echo "  models       - Download every checkpoint (v1, v2, v3)"
 	@echo "  install      - Install all dependencies"
 	@echo "  test         - Run all tests"
 	@echo "  format       - Format code"
 	@echo "  ci-local     - Run all CI checks locally"
 	@echo "  runserver    - Run the Django development server"
 	@echo "  clean        - Clean up generated files"
+
+# One-time setup: dependencies, database and the checkpoints (~20 MB each).
+# Safe to re-run; checkpoints already in models/ are kept.
+setup: install models
+	uv run python -m api.manage migrate --no-input
+
+# Download every checkpoint (v1, v2, v3) that is not in models/ yet
+models:
+	uv run python -m scripts.download_checkpoint --model all --skip-existing
 
 # Install dependencies
 install:

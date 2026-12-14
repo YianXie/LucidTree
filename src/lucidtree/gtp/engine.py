@@ -11,6 +11,7 @@ The protocol layer (:class:`GtpEngine`) is separate from move choice: it takes a
 
 from __future__ import annotations
 
+import itertools
 import random
 import sys
 from collections.abc import Callable
@@ -52,7 +53,7 @@ from lucidtree.gtp.endgame import (
 if TYPE_CHECKING:
     import torch
 
-    from lucidtree.mcts.node import Node
+    from lucidtree.mcts.node import EvalCache, Node
     from lucidtree.nn.model import PolicyValueModel
 
 ENGINE_NAME = "LucidTree"
@@ -220,7 +221,10 @@ class NetworkPicker:
         max_ko_captures: int = 0,
         min_meaningful_share: float = 0.25,
         seed: int | None = None,
+        nn_cache_size: int = 0,
     ) -> None:
+        if nn_cache_size < 0:
+            raise ValueError("nn_cache_size must be >= 0")
         if algo not in ("mcts", "nn"):
             raise ValueError(f"algo must be 'mcts' or 'nn', got {algo!r}")
         self.model = model
@@ -246,6 +250,13 @@ class NetworkPicker:
         # visits, as before; self-play uses less than 1 to avoid junk moves.
         self.sample_temperature = 1.0
         self.last_root: Node | None = None
+        # One network-evaluation cache for the whole game (0 = off, each
+        # search gets its own as before). A hit returns exactly what the
+        # forward pass would, so moves are unchanged; only time is saved.
+        # Bounded between searches by dropping the oldest entries.
+        self.nn_cache_size = nn_cache_size
+        self.nn_cache: EvalCache = {}
+        self.last_cache_stats: dict[str, int] = {}
 
     def pick(self, board: Board, komi: float, rules: str) -> MoveChoice:
         sample = len(board.get_all_moves()) < self.randomize_moves
@@ -278,6 +289,7 @@ class NetworkPicker:
     def reset(self) -> None:
         """Forget per-game state (called on clear_board)."""
         self._low_winrate_streak = 0
+        self.nn_cache.clear()
 
     def _avoid_pointless(self, board: Board, ranking: _Ranking, index: int) -> int:
         """
@@ -367,6 +379,9 @@ class NetworkPicker:
         from lucidtree.mcts.search import MCTS
 
         mcts = MCTS(model=self.model, device=self.device)
+        cache_kwargs: dict[str, Any] = {}
+        if self.nn_cache_size > 0:
+            cache_kwargs["nn_cache"] = self.nn_cache
         root = mcts.run(
             board=board.copy(),
             to_play=board.get_current_player(),
@@ -374,9 +389,12 @@ class NetworkPicker:
             c_puct=self.c_puct,
             komi=komi,
             rules=rules,
+            **cache_kwargs,
             **self.search_kwargs,
         )
         self.last_root = root
+        self.last_cache_stats = dict(mcts.cache_stats)
+        trim_cache(self.nn_cache, self.nn_cache_size)
         visits = np.where(root.legal_mask, root.N, 0).astype(np.float64)
         if visits.sum() == 0:
             # Too few simulations to visit anything: fall back to the prior.
@@ -584,6 +602,15 @@ class GtpEngine:
         return "unknown" if self.last_winrate is None else f"{self.last_winrate:.4f}"
 
 
+def trim_cache(cache: EvalCache, max_entries: int) -> None:
+    """Drop the oldest entries (dicts keep insertion order) beyond `max_entries`."""
+    excess = len(cache) - max_entries
+    if excess <= 0:
+        return
+    for key in list(itertools.islice(cache, excess)):
+        del cache[key]
+
+
 def build_picker(
     *,
     algo: str,
@@ -598,6 +625,7 @@ def build_picker(
     pass_when_settled: bool = False,
     avoid_repetition: bool = False,
     max_ko_captures: int = 0,
+    nn_cache_size: int = 0,
 ) -> MovePicker:
     """
     Build the picker for the command-line options. `model` is a path to a
@@ -630,4 +658,5 @@ def build_picker(
         avoid_repetition=avoid_repetition,
         max_ko_captures=max_ko_captures,
         seed=seed,
+        nn_cache_size=nn_cache_size,
     )

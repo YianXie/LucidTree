@@ -211,6 +211,8 @@ def summarize(summaries: list[dict[str, Any]], seconds: float) -> dict[str, Any]
     no_resign = [s for s in summaries if s["false_resign"] is not None]
     false_resigns = sum(1 for s in no_resign if s["false_resign"])
     referee_errors = [s["referee_error"] for s in summaries if s.get("referee_error")]
+    evaluations = sum(s.get("nn_evaluations", 0) for s in summaries)
+    hits = sum(s.get("nn_cache_hits", 0) for s in summaries)
     return {
         "games": games,
         "positions": sum(s["positions"] for s in summaries),
@@ -228,6 +230,7 @@ def summarize(summaries: list[dict[str, Any]], seconds: float) -> dict[str, Any]
         "false_resigns": false_resigns,
         "referee_failures": len(referee_errors),
         "first_referee_error": referee_errors[0] if referee_errors else None,
+        "nn_cache_hit_rate": (hits / evaluations) if evaluations else None,
         "seconds": seconds,
         "games_per_day": games * 86_400 / seconds if seconds > 0 else None,
     }
