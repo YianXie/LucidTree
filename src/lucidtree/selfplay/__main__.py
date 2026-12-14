@@ -79,6 +79,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-resign-prob", type=float, default=defaults.no_resign_prob)
     parser.add_argument("--max-moves", type=int, default=defaults.max_moves)
     parser.add_argument("--top-k", type=int, default=defaults.top_k)
+    parser.add_argument(
+        "--nn-cache-size",
+        type=int,
+        default=defaults.nn_cache_size,
+        help="network evaluations kept for the whole game (~1.5 KB each per "
+        "worker); same games, fewer forward passes; 0 = off",
+    )
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--shard-size", type=int, default=SHARD_SIZE)
     parser.add_argument("--seed", type=int, default=0)
@@ -110,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         no_resign_prob=args.no_resign_prob,
         max_moves=args.max_moves,
         top_k=args.top_k,
+        nn_cache_size=args.nn_cache_size,
         generation=args.generation,
     )
     config = RunConfig(
