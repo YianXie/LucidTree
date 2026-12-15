@@ -70,6 +70,9 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         limits = settings.LUCIDTREE_LIMITS
         _check_int(value, "num_simulations", 1, limits["MAX_NUM_SIMULATIONS"])
         _check_int(value, "depth", 1, limits["MAX_MINIMAX_DEPTH"])
+        # KataGo (params.model == "katago") only.
+        _check_int(value, "max_visits", 1, limits["MAX_NUM_SIMULATIONS"])
+        _check_number(value, "wide_root_noise", low=0, high=5)
         _check_number(value, "max_time_ms", low=0)
         _check_number(value, "c_puct", low=0, low_inclusive=False)
         _check_number(value, "dirichlet_alpha", low=0)
@@ -78,9 +81,7 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         _check_number(value, "policy_weight")
         _check_number(value, "temperature", low=0)
         _check_choice(value, "select_by", SELECT_BY_CHOICES)
-        use_alpha_beta = value.get("use_alpha_beta")
-        if use_alpha_beta is not None and not isinstance(use_alpha_beta, bool):
-            raise serializers.ValidationError("use_alpha_beta must be true or false.")
+        _check_bool(value, "use_alpha_beta")
         _check_model_name(value)
         return value
 
@@ -88,6 +89,7 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         limits = settings.LUCIDTREE_LIMITS
         _check_int(value, "include_top_moves", 1, limits["MAX_TOP_MOVES"])
         _check_int(value, "prediction_graph_lengths", 1, 10)
+        _check_bool(value, "include_ownership")
         return value
 
 
@@ -118,6 +120,12 @@ def _check_number(
         raise serializers.ValidationError(f"{key} must be {bound} {low}, got {value}.")
     if high is not None and value > high:
         raise serializers.ValidationError(f"{key} must be <= {high}, got {value}.")
+
+
+def _check_bool(data: dict[str, Any], key: str) -> None:
+    value = data.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise serializers.ValidationError(f"{key} must be true or false.")
 
 
 def _check_choice(data: dict[str, Any], key: str, choices: tuple[str, ...]) -> None:
@@ -173,6 +181,12 @@ class WinrateRequestSerializer(serializers.Serializer):
     def validate_params(self, value: dict[str, Any]) -> dict[str, Any]:
         _check_number(value, "temperature", low=0)
         _check_choice(value, "device", DEVICE_CHOICES)
+        # KataGo (params.model == "katago") only: it scores with komi/rules.
+        _check_number(value, "komi")
+        _check_choice(value, "rules", RULE_CHOICES)
+        _check_int(
+            value, "max_visits", 1, settings.LUCIDTREE_LIMITS["MAX_NUM_SIMULATIONS"]
+        )
         if value.get("device") == "cuda" and not torch.cuda.is_available():
             raise serializers.ValidationError("device 'cuda' is not available.")
         _check_model_name(value)

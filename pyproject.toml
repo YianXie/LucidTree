@@ -32,6 +32,9 @@ package-dir = { "" = "src" }
 where = ["src"]
 include = ["lucidtree*", "api*"]
 
+[tool.setuptools.package-data]
+"lucidtree.katago" = ["*.cfg"]
+
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests", "src"]
