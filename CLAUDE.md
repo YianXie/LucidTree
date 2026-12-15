@@ -50,6 +50,9 @@ uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --out
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf data/raw/kata1/sgf --output data/processed_v3
 uv run python -m lucidtree.nn.train --arch v2 --epochs 20          # writes models/v2.pt
 uv run python -m lucidtree.nn.train --arch v3 --epochs 5           # v2 net on pro + kata1, writes models/v3.pt
+# RL (plan phase 2): fine-tune v3 on a self-play generation + 1% of the v3 shards (visit-distribution policy targets)
+uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt --data data/selfplay/gen000 data/processed_v3:0.01 \
+    --out models/gen001.pt --lr 2e-4 --warmup-steps 200 --epochs 2
 uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
 
 # GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
@@ -268,7 +271,18 @@ Games ending in passes or at the 450-move cap are scored by `--referee` (GnuGo `
 else by the naive count (`scored_by` says which, including "naive (referee failed)" with the
 reason in `referee_error`). `RefereeScorer.check()` starts the referee and plays a move before any game, so a
 broken `--referee` command fails at once. Homebrew's arm64 GnuGo asserts during scoring: use a source
-build (`CFLAGS="-O0 -g -fno-strict-aliasing"`). The trainer does not read the soft targets yet (plan phase 2).
+build (`CFLAGS="-O0 -g -fno-strict-aliasing"`).
+
+Training on it (plan phase 2): `train.py --data` takes several directories, read as one dataset,
+each optionally `DIR:FRACTION` of its shards (a directory without a split, e.g. self-play's missing
+`test/`, adds nothing; no test shards at all skips the test evaluation). `--soft-policy auto` (default)
+turns on `PackedPolicyValueDataset(soft_policy=True)` when any training shard has `pi_idx`: policy
+targets become dense `(B, 362)` distributions (visits where stored, one-hot of `y_policy` elsewhere),
+augmented with the planes, and fast-search positions get an all-zero row unless
+`--policy-all-searches`. `evaluate.policy_loss` takes index or dense targets, leaves zero rows out and
+matches `F.cross_entropy` (label smoothing included) on one-hot rows; accuracy uses the target's argmax.
+`--init-from CHECKPOINT` starts from its weights and architecture with a fresh optimizer/schedule and
+stores `init_from` in the checkpoint (kept across `--resume`, which it can't be combined with).
 
 ### REST API (`src/api/`)
 

@@ -10,6 +10,12 @@ Supervised training on precomputed shards.
     # v1, as before (resume from models/v1.pt with --resume)
     uv run python -m lucidtree.nn.train
 
+    # RL (plan phase 2): fine-tune v3 on a self-play generation plus 1% of the
+    # v3 shards, with the search's visit distributions as policy targets
+    uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt \
+        --data data/selfplay/gen000 data/processed_v3:0.01 --out models/gen001.pt \
+        --lr 2e-4 --warmup-steps 200 --epochs 2
+
 Runs on CUDA, Apple-silicon GPUs (MPS) or CPU (`--device auto` picks the
 first available). See `--help` for every option.
 """
@@ -28,7 +34,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from matplotlib.ticker import EngFormatter
 from torch.utils.data import DataLoader
 
@@ -46,6 +51,7 @@ from lucidtree.nn.evaluate import (
     LAMBDA_VALUE,
     evaluate,
     masked_value_mse,
+    policy_loss,
 )
 from lucidtree.nn.model import (
     PolicyValueModel,
@@ -152,6 +158,8 @@ def train_one_epoch(
     # PackedPolicyValueDataset's value_komi_range).
     seen_positions = 0
     masked_positions = 0
+    # Positions left out of the policy loss (self-play fast searches).
+    policy_masked = 0
     for idx, batch in enumerate(loader):
         window_wait += time.perf_counter() - step_end
         x, y_policy, y_value = batch
@@ -166,13 +174,11 @@ def train_one_epoch(
             dtype=autocast_dtype or torch.float16,
         ):
             policy_logits, value = model(x)
-            policy_loss = F.cross_entropy(
+            p_loss, policy_count = policy_loss(
                 policy_logits, y_policy, label_smoothing=label_smoothing
             )
             value_loss, value_count = masked_value_mse(value, y_value)
-            loss = (
-                policy_loss + lambda_value * value_loss
-            ) / gradient_accumulation_steps
+            loss = (p_loss + lambda_value * value_loss) / gradient_accumulation_steps
 
         # isfinite catches inf as well as NaN (fp16 autocast overflows to inf).
         if not torch.isfinite(loss) or not torch.isfinite(policy_logits).all():
@@ -194,13 +200,15 @@ def train_one_epoch(
         processed += 1
         seen_positions += x.shape[0]
         masked_positions += x.shape[0] - int(value_count)
+        policy_masked += x.shape[0] - int(policy_count)
         step_end = time.perf_counter()
 
         if (idx + 1) % log_every == 0:
             elapsed = step_end - window_start
             logger.info(
                 "Epoch %d | batch %d/%d | loss %.4f | %.0f samples/s | "
-                "waiting for data %.0f%% | value-masked %.1f%%",
+                "waiting for data %.0f%% | value-masked %.1f%% | "
+                "policy-masked %.1f%%",
                 epoch,
                 idx + 1,
                 len(loader),
@@ -208,6 +216,7 @@ def train_one_epoch(
                 window_samples / max(elapsed, 1e-9),
                 100.0 * window_wait / max(elapsed, 1e-9),
                 100.0 * masked_positions / max(1, seen_positions),
+                100.0 * policy_masked / max(1, seen_positions),
             )
             window_start, window_wait, window_samples = step_end, 0.0, 0
 
@@ -219,10 +228,11 @@ def train_one_epoch(
             scheduler.step()
 
     logger.info(
-        "Epoch %d done | %d positions | value-masked %.1f%%",
+        "Epoch %d done | %d positions | value-masked %.1f%% | policy-masked %.1f%%",
         epoch,
         seen_positions,
         100.0 * masked_positions / max(1, seen_positions),
+        100.0 * policy_masked / max(1, seen_positions),
     )
     return total / max(1, processed)
 
@@ -301,10 +311,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--data",
-        type=Path,
+        nargs="+",
         default=None,
+        metavar="DIR[:FRACTION]",
         help="shard directory with train/val/test (v1: data/processed_v1, "
-        "v2: data/processed_v2, v3: data/processed_v3)",
+        "v2: data/processed_v2, v3: data/processed_v3). v2/v3 take several, "
+        "read as one dataset; DIR:0.01 uses 1%% of that directory's shards "
+        "(e.g. a self-play generation plus a slice of data/processed_v3). A "
+        "directory without a split (self-play has no test/) adds nothing to it",
     )
     parser.add_argument(
         "--out",
@@ -315,6 +329,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--resume", action="store_true", help="continue from the --out checkpoint"
+    )
+    parser.add_argument(
+        "--init-from",
+        type=Path,
+        default=None,
+        metavar="CHECKPOINT",
+        help="start from this checkpoint's weights and architecture (e.g. "
+        "models/v3.pt) with a fresh optimizer, LR schedule and history; "
+        "--blocks/--channels are ignored. Not with --resume",
     )
     parser.add_argument(
         "--epochs", type=int, default=None, help="default: 10 (v1, v2), 5 (v3)"
@@ -383,6 +406,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "the mask off (default: 7.0 7.5)",
     )
     parser.add_argument(
+        "--soft-policy",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="v2: train the policy on the search's visit distribution where the "
+        "shards have one (self-play), a one-hot of the played move elsewhere. "
+        "auto = on when any training shard has visit distributions",
+    )
+    parser.add_argument(
+        "--policy-all-searches",
+        action="store_true",
+        help="also train the policy on self-play positions from fast (playout "
+        "cap) searches; by default only full searches train it",
+    )
+    parser.add_argument(
         "--mask-pro-komi",
         action="store_true",
         help="apply --value-komi-range to pro games too",
@@ -398,8 +435,38 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     for key, value in ARCH_DEFAULTS[args.arch].items():
         if getattr(args, key) is None:
-            setattr(args, key, Path(value) if key in ("data", "out") else value)
+            setattr(args, key, [value] if key == "data" else value)
+    args.out = Path(args.out)
+    args.data, args.data_fractions = parse_data_dirs(args.data)
+    if args.arch == "v1" and len(args.data) > 1:
+        parser.error("v1 trains on one --data directory")
+    if args.init_from is not None and args.resume:
+        parser.error("--init-from starts a new run; --resume continues --out")
     return args
+
+
+def parse_data_dirs(specs: list[str]) -> tuple[list[Path], list[float]]:
+    """
+    Split ``DIR`` / ``DIR:FRACTION`` arguments into directories and fractions.
+
+    Raises:
+        SystemExit: if a fraction is not a number in (0, 1]
+    """
+    dirs: list[Path] = []
+    fractions: list[float] = []
+    for spec in specs:
+        directory, sep, fraction = str(spec).rpartition(":")
+        if not sep or not directory:
+            directory, fraction = str(spec), "1"
+        try:
+            value = float(fraction)
+        except ValueError:
+            directory, value = str(spec), 1.0  # a ':' that is part of the path
+        if not 0.0 < value <= 1.0:
+            raise SystemExit(f"--data {spec}: the fraction must be in (0, 1]")
+        dirs.append(Path(directory))
+        fractions.append(value)
+    return dirs, fractions
 
 
 def make_scheduler(
@@ -435,39 +502,82 @@ def build_training_model(args: argparse.Namespace) -> PolicyValueModel:
     return ResNetPolicyValueNetwork(blocks=args.blocks, channels=args.channels)
 
 
+def _split_dirs(args: argparse.Namespace, split: str) -> tuple[list[Path], list[float]]:
+    """The --data directories that hold shards for `split`, with their fractions."""
+    dirs: list[Path] = []
+    fractions: list[float] = []
+    for directory, fraction in zip(args.data, args.data_fractions, strict=True):
+        path = directory / split
+        if path.is_dir() and any(path.glob("*.npz")):
+            dirs.append(path)
+            fractions.append(fraction * args.data_fraction)
+    return dirs, fractions
+
+
 def load_datasets(
     args: argparse.Namespace,
-) -> tuple[NPZPolicyValueDataset, NPZPolicyValueDataset, NPZPolicyValueDataset]:
+) -> tuple[NPZPolicyValueDataset, NPZPolicyValueDataset, NPZPolicyValueDataset | None]:
+    """
+    The train, val and test sets; test is None when no --data directory has one.
+
+    Raises:
+        SystemExit: if there are no training or validation shards
+    """
     if args.arch == "v1":
         train, val, test = (
-            NPZPolicyValueDataset(args.data / split / "19x19", args.data_fraction)
+            NPZPolicyValueDataset(args.data[0] / split / "19x19", args.data_fraction)
             for split in ("train", "val", "test")
         )
         return train, val, test
-    probe = PackedPolicyValueDataset(args.data / "train", args.data_fraction)
+    splits = {split: _split_dirs(args, split) for split in ("train", "val", "test")}
+    for split in ("train", "val"):
+        if not splits[split][0]:
+            names = ", ".join(str(d / split) for d in args.data)
+            raise SystemExit(f"No {split} shards in {names}")
+    probe = PackedPolicyValueDataset(*splits["train"])
     if args.value_target is None:
         args.value_target = "mix" if probe.has_search_value else "outcome"
-    value_options: dict[str, Any] = {
+    if args.soft_policy == "auto":
+        args.soft_policy = "on" if probe.has_soft_policy else "off"
+    options: dict[str, Any] = {
         "value_target": args.value_target,
         "value_mix": args.value_mix,
         "value_komi_range": tuple(args.value_komi_range),
         "mask_pro_komi": args.mask_pro_komi,
+        "soft_policy": args.soft_policy == "on",
+        "policy_full_search_only": not args.policy_all_searches,
     }
-    return (
-        PackedPolicyValueDataset(
-            args.data / "train",
-            args.data_fraction,
-            seed=args.seed,
-            augment=True,
-            **value_options,
-        ),
-        PackedPolicyValueDataset(
-            args.data / "val", args.data_fraction, **value_options
-        ),
-        PackedPolicyValueDataset(
-            args.data / "test", args.data_fraction, **value_options
-        ),
+    train = PackedPolicyValueDataset(
+        *splits["train"], seed=args.seed, augment=True, **options
     )
+    val = PackedPolicyValueDataset(*splits["val"], **options)
+    test = (
+        PackedPolicyValueDataset(*splits["test"], **options)
+        if splits["test"][0]
+        else None
+    )
+    return train, val, test
+
+
+def load_initial_model(args: argparse.Namespace) -> PolicyValueModel:
+    """
+    The --init-from checkpoint's network with its weights (no optimizer state).
+
+    Raises:
+        SystemExit: if the checkpoint's input planes do not match --arch's data
+    """
+    root = get_project_root()
+    path = args.init_from if args.init_from.is_absolute() else root / args.init_from
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    model = build_model(checkpoint.get("model_config"))
+    expected = "v1" if args.arch == "v1" else "v2"
+    if model.feature_set != expected:
+        raise SystemExit(
+            f"{path} expects {model.feature_set} planes, but --arch {args.arch} "
+            f"trains on {expected} shards"
+        )
+    model.load_state_dict(checkpoint["model_state_dict"])
+    return model
 
 
 def resolve_autocast(amp: str, device: torch.device) -> torch.dtype | None:
@@ -492,9 +602,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     root = get_project_root()
     logger = setup_logger(name="training", log_file="training.log", level=logging.INFO)
-    data_dir = args.data if args.data.is_absolute() else root / args.data
+    args.data = [d if d.is_absolute() else root / d for d in args.data]
     out_path = args.out if args.out.is_absolute() else root / args.out
-    args.data = data_dir
 
     start_time = time.perf_counter()
     random.seed(args.seed)
@@ -511,7 +620,10 @@ def main(argv: list[str] | None = None) -> None:
     default_workers = min(8, max(2, (os.cpu_count() or 4) - 2)) if on_gpu else 0
     workers = args.workers if args.workers is not None else default_workers
 
-    model = build_training_model(args).to(train_device)
+    model = build_training_model(args)
+    if args.init_from is not None:
+        model = load_initial_model(args)
+    model = model.to(train_device)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
@@ -526,10 +638,10 @@ def main(argv: list[str] | None = None) -> None:
 
     train_dataset, val_dataset, test_dataset = load_datasets(args)
     logger.info(
-        "Positions: train %d | val %d | test %d",
+        "Positions: train %d | val %d | test %s",
         len(train_dataset),
         len(val_dataset),
-        len(test_dataset),
+        len(test_dataset) if test_dataset is not None else "none",
     )
     if args.arch != "v1":
         logger.info(
@@ -537,6 +649,11 @@ def main(argv: list[str] | None = None) -> None:
             args.value_target,
             args.value_mix,
             *args.value_komi_range,
+        )
+        logger.info(
+            "Policy target %s | fast-search positions %s",
+            "visit distribution" if args.soft_policy == "on" else "played move",
+            "train it" if args.policy_all_searches else "left out",
         )
 
     def loader(dataset: NPZPolicyValueDataset, sampler: Any = None) -> DataLoader[Any]:
@@ -560,7 +677,6 @@ def main(argv: list[str] | None = None) -> None:
     train_sampler = ShardBlockSampler(train_dataset, seed=args.seed)
     train_loader = loader(train_dataset, train_sampler)
     val_loader = loader(val_dataset)
-    test_loader = loader(test_dataset)
 
     steps_per_epoch = math.ceil(len(train_loader) / args.grad_accum)
     scheduler = make_scheduler(
@@ -586,6 +702,8 @@ def main(argv: list[str] | None = None) -> None:
     }
     best_val_loss = INFINITY
     epoch = 0
+    # Where the weights started (kept across --resume): the RL lineage.
+    init_from = str(args.init_from) if args.init_from is not None else None
     if args.resume:
         checkpoint = torch.load(out_path, map_location=train_device, weights_only=True)
         saved_config = checkpoint.get("model_config") or {"arch": "v1"}
@@ -600,6 +718,7 @@ def main(argv: list[str] | None = None) -> None:
             scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
         best_val_loss = checkpoint["best_val_loss"]
         epoch = checkpoint["epoch"] + 1
+        init_from = checkpoint.get("init_from")
         for key in history:
             history[key] = list(checkpoint.get(key, []))
         if len(history["samples_seen"]) < len(history["train_losses"]):
@@ -673,6 +792,7 @@ def main(argv: list[str] | None = None) -> None:
                     "batch_size": args.batch_size,
                     "epoch": epoch,
                     "best_val_loss": best_val_loss,
+                    "init_from": init_from,
                     **history,
                 },
             )
@@ -685,13 +805,18 @@ def main(argv: list[str] | None = None) -> None:
         model.load_state_dict(checkpoint["model_state_dict"])
     else:
         logger.warning("No checkpoint saved; testing the last epoch's model.")
-    test_loss, test_acc1, test_acc5 = evaluate(model, test_loader, device=train_device)
-    logger.info(
-        "TEST | loss = %.4f | acc1 = %.4f | acc5 = %.4f",
-        test_loss,
-        test_acc1,
-        test_acc5,
-    )
+    if test_dataset is not None:
+        test_loss, test_acc1, test_acc5 = evaluate(
+            model, loader(test_dataset), device=train_device
+        )
+        logger.info(
+            "TEST | loss = %.4f | acc1 = %.4f | acc5 = %.4f",
+            test_loss,
+            test_acc1,
+            test_acc5,
+        )
+    else:
+        logger.info("No test shards in --data; skipping the test evaluation.")
 
     duration = time.perf_counter() - start_time
     logger.info(

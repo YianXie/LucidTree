@@ -629,11 +629,12 @@ def test_parse_args_arch_defaults() -> None:
     assert v1.out == Path("models/v1.pt")
     v2 = parse_args(["--arch", "v2", "--lr", "5e-4"])
     assert (v2.lr, v2.schedule, v2.warmup_steps) == (5e-4, "cosine", 1000)
-    assert v2.data == Path("data/processed_v2") and v2.out == Path("models/v2.pt")
+    assert v2.data == [Path("data/processed_v2")] and v2.data_fractions == [1.0]
+    assert v2.out == Path("models/v2.pt")
     assert v1.epochs == v2.epochs == 10
     v3 = parse_args(["--arch", "v3"])
     assert (v3.lr, v3.schedule, v3.warmup_steps, v3.epochs) == (1e-3, "cosine", 1000, 5)
-    assert v3.data == Path("data/processed_v3") and v3.out == Path("models/v3.pt")
+    assert v3.data == [Path("data/processed_v3")] and v3.out == Path("models/v3.pt")
     assert parse_args(["--arch", "v3", "--epochs", "2"]).epochs == 2
     # v3 is the v2 network: same architecture, same input planes.
     model = build_training_model(v3)
