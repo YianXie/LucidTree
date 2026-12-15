@@ -34,6 +34,15 @@ uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
 uv run python -m scripts.download_checkpoint --model all --skip-existing   # whichever are missing (= make models)
 ```
 
+The data comes down the same way, into `data/` (anything already there is skipped):
+
+```bash
+make data            # raw game records: pro games -> data/raw/sgf, kata1 -> data/raw/kata1/sgf (~1.2 GB, 14 GB unpacked)
+make data DATA=pro   # just the pro games (6 MB); DATA=kata1 for just the kata1 games
+make data DATA=v3    # prebuilt v3 shards -> data/processed_v3 (7.4 GB); also v1 (1.8 GB), v2 (845 MB)
+make data DATA=all   # everything
+```
+
 `data/`, `models/` and `logs/` are gitignored. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each model version.
 
 ## Development
@@ -82,6 +91,7 @@ All are optional. The API reads them from the environment or from a `.env` file 
 ```bash
 make runserver     # API at http://localhost:9000/api/
 make models        # download any missing checkpoints (v1, v2, v3)
+make data          # download the training data (DATA=raw|pro|kata1|v1|v2|v3|all)
 make test          # pytest
 make format        # ruff import sort + ruff format
 make ci-local      # everything CI runs: ruff, ruff format --check, ty, pip-audit, pytest
@@ -228,7 +238,7 @@ Notes on `/analyze/`:
 
 v2 is a residual network with global pooling, trained on 18 input planes (stones, liberties, the last 6 moves, ko, side to move) with all 8 board symmetries applied on the fly. It trains on CUDA, Apple-silicon GPUs (MPS) or CPU.
 
-The raw SGFs (pro games and KataGo kata1 games) and the prebuilt v1–v3 shards are in [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree); its dataset card shows how to unpack them into `data/`.
+The raw SGFs (pro games and KataGo kata1 games) and the prebuilt v1–v3 shards are in [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree); `make data` downloads and unpacks the raw games into `data/raw`, and `make data DATA=v3` (or v1/v2) fetches the prebuilt shards.
 
 ```bash
 # 1. Build filtered, compact v2 shards from the raw SGFs (uses most CPU cores)

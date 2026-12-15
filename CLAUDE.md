@@ -41,6 +41,9 @@ uv run python -m api.manage migrate
 # already there; the API serves v3 by default). Validates the file and exits non-zero on a bad download.
 uv run python -m scripts.download_checkpoint
 make setup    # uv sync --dev + download v1/v2/v3 (skipping existing) + migrate; `make models` = downloads only
+# Training data from huggingface.co/datasets/YianXie/LucidTree into data/ (skips what is there):
+# raw (default) = pro -> data/raw/sgf + kata1 -> data/raw/kata1/sgf; pro, kata1; v1/v2/v3 = shards; all
+make data DATA=raw    # = uv run python -m scripts.download_data --data raw
 
 # v2 network: build shards from SGFs, then train (cosine LR, MPS/CUDA/CPU auto-detected)
 uv run python -m lucidtree.nn.datasets.build_v2 --input data/raw/sgf/19x19 --output data/processed_v2
@@ -107,7 +110,7 @@ src/
     common/       # Shared exceptions and request-parsing utilities
 tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
-scripts/          # ci-local.sh, download_checkpoint.py, match.py, bench_selfplay.py
+scripts/          # ci-local.sh, download_checkpoint.py, download_data.py, match.py, bench_selfplay.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
