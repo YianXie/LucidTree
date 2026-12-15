@@ -10,7 +10,10 @@ from api.common.utils import build_board_from_request, parse_move, parse_player
 from lucidtree.constants import BLACK_COLOR
 from lucidtree.engine.analysis import analyze_position, load_requested_model
 from lucidtree.engine.winrate import generate_winrate
+from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
+from lucidtree.katago import KATAGO_MODEL_NAME, katago_status
+from lucidtree.katago.analysis import analyze_with_katago, winrate_with_katago
 from lucidtree.nn.agent import DEFAULT_MODEL_NAME, available_model_names, load_model
 
 # fmt: on
@@ -49,6 +52,24 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
             moves=moves, black_player=opponent, white_player=to_play
         )
 
+    if params.get("model") == KATAGO_MODEL_NAME:
+        # The board above still validates the moves; KataGo analyzes them.
+        if board.is_terminate():
+            raise BadRequestError(
+                "The game is already over (two consecutive passes), "
+                "so there is no move to analyze."
+            )
+        return analyze_with_katago(
+            algo=algo,
+            moves=moves,
+            to_play=to_play_text,
+            komi=komi,
+            rules=rules,
+            params=params,
+            output=output,
+            time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
+        )
+
     return analyze_position(
         algo=algo,
         board=board,
@@ -73,6 +94,17 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
     """
     moves = validated_data.get("moves", [])
     params = validated_data.get("params", {})
+
+    if params.get("model") == KATAGO_MODEL_NAME:
+        return {
+            "winrate": winrate_with_katago(
+                [(str(c).upper(), str(p).upper()) for c, p in moves],
+                params,
+                komi=params.get("komi", 6.5),
+                rules=params.get("rules", "japanese"),
+                time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
+            )
+        }
 
     device = params.get("device", None)
     temperature = params.get("temperature", 0.0)
@@ -104,9 +136,17 @@ def list_models() -> dict[str, Any]:
     The checkpoints this server can analyze with, for params.model
 
     Returns:
-        dict[str, Any]: {"models": [...names], "default": "v3"}
+        dict[str, Any]: {"models": [...names], "default": "v3",
+            "katago": {"available": bool, "network" or "reason": str}}.
+            "katago" is the params.model value that selects KataGo; it is
+            listed separately because it is an external engine, not a
+            checkpoint, and may be missing.
     """
-    return {"models": available_model_names(), "default": DEFAULT_MODEL_NAME}
+    return {
+        "models": [n for n in available_model_names() if n != KATAGO_MODEL_NAME],
+        "default": DEFAULT_MODEL_NAME,
+        "katago": katago_status(),
+    }
 
 
 def model_available() -> bool:

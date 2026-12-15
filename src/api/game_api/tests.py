@@ -458,17 +458,37 @@ class TestModelSelection:
         models_dir.mkdir()
         for name in ("v2.pt", "v1.pt", ".hidden.pt", "notes.txt"):
             (models_dir / name).write_bytes(b"")
-        with patch("lucidtree.nn.agent.root", tmp_path):
+        with (
+            patch("lucidtree.nn.agent.root", tmp_path),
+            patch(
+                "api.game_api.services.katago_status",
+                return_value={"available": True, "network": "kata1-b18"},
+            ),
+        ):
             response = api_client.get("/api/models/")
         assert response.status_code == 200
-        assert response.data == {"models": ["v1", "v2"], "default": "v3"}
+        assert response.data == {
+            "models": ["v1", "v2"],
+            "default": "v3",
+            "katago": {"available": True, "network": "kata1-b18"},
+        }
 
     def test_models_empty_without_directory(
         self, tmp_path: Any, api_client: APIClient
     ) -> None:
-        with patch("lucidtree.nn.agent.root", tmp_path):
+        with (
+            patch("lucidtree.nn.agent.root", tmp_path),
+            patch(
+                "api.game_api.services.katago_status",
+                return_value={"available": False, "reason": "no katago"},
+            ),
+        ):
             response = api_client.get("/api/models/")
-        assert response.data == {"models": [], "default": "v3"}
+        assert response.data == {
+            "models": [],
+            "default": "v3",
+            "katago": {"available": False, "reason": "no katago"},
+        }
 
     @pytest.mark.parametrize(
         ("params", "expected"), [({"model": "v2"}, "v2"), ({}, "v3")]

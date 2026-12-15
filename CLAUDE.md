@@ -93,6 +93,7 @@ src/
     mcts/         # Monte Carlo Tree Search (search.py, node.py)
     minimax/      # Alpha-beta pruning
     gtp/          # GTP engine (engine.py, `python -m lucidtree.gtp`) and match runner (match.py)
+    katago/       # External KataGo engine: engine.py (`katago analysis` subprocess), analysis.py (request mapping)
     selfplay/     # RL self-play: game.py (one game -> positions), runner.py (workers, shards)
     nn/           # Neural network model, training, inference
       model.py       # PolicyValueModel base, PolicyValueNetwork (v1), ResNetPolicyValueNetwork (v2), build_model
@@ -285,8 +286,25 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
   a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
   (`models/<name>.pt`, default `v3` = `agent.DEFAULT_MODEL_NAME`; a name that is not on the server is a 400).
-- `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3"}`: the `models/*.pt` checkpoints
-  on this server, i.e. what `params.model` accepts. LucidGo's model picker reads it.
+- `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3", "katago": {"available": true, "network": "..."}}`:
+  the `models/*.pt` checkpoints on this server, i.e. what `params.model` accepts, plus whether KataGo can run
+  (`{"available": false, "reason": ...}` otherwise). LucidGo's engine picker reads it.
+
+### KataGo (`lucidtree.katago`)
+
+`params.model == "katago"` (on `/analyze/` and `/winrate/`) routes the request to a locally installed KataGo
+instead of a checkpoint (`services.analyze`/`winrate` branch before the LucidTree code; the board is still built
+first to validate the moves). `engine.get_engine()` starts one shared `katago analysis` process on first use
+(restarted if it died or `KATAGO_PATH`/`KATAGO_MODEL`/`KATAGO_CONFIG` changed) and matches JSON responses to
+queries by id; non-JSON stdout lines are skipped (some builds print notices there). KataGo missing →
+`KataGoUnavailableError` (a `BadRequestError`, so a 400 with the reason); a rejected query (e.g. illegal move) → 400;
+crash/timeout → `KataGoError` (500). `analysis.py` maps `algo` "mcts" → KataGo search (`max_visits`, falling back to
+`num_simulations`; `wide_root_noise`; `maxTime` = min(max_time_ms, request budget)) and "nn" → one-visit raw network
+ranked by policy; minimax is a 400 and seed is ignored. KataGo's policy/ownership are indexed top-down (y = 0 is GTP
+row 19) and are reordered to LucidTree's bottom-up `row * 19 + col`. Values are Black's view because
+`default_analysis.cfg` sets `reportAnalysisWinratesAs = BLACK`. Extras in the response: `score_lead` (per move and in
+stats), `stats.ownership` (with `output.include_ownership`), `stats.network`. `tests/test_katago.py` uses a fake
+engine; its real-engine tests need `KATAGO_PATH` + `KATAGO_MODEL`.
 - `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 

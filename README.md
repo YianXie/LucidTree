@@ -85,6 +85,7 @@ All are optional. The API reads them from the environment or from a `.env` file 
 | `LUCIDTREE_MAX_MOVES`                               | `1000`              | Cap on the length of the move list                                                |
 | `LUCIDTREE_REQUEST_TIME_BUDGET_MS`                  | `100000`            | Wall-clock budget per `/analyze/` request (keep it under LucidGo's `API_TIMEOUT`) |
 | `SECURE_SSL_REDIRECT` / `SECURE_HSTS_SECONDS`       | `true` / `31536000` | HTTPS hardening, production only                                                  |
+| `KATAGO_PATH` / `KATAGO_MODEL` / `KATAGO_CONFIG`    | see [KataGo](#katago) | Where the optional KataGo engine is                                             |
 
 ### Everyday commands
 
@@ -130,7 +131,7 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 | Method | Path            | Purpose                                                           |
 | ------ | --------------- | ----------------------------------------------------------------- |
 | GET    | `/api/health/`  | Health check; 503 when the checkpoint is missing or doesn't load  |
-| GET    | `/api/models/`  | Checkpoints on the server, i.e. the values `params.model` accepts |
+| GET    | `/api/models/`  | Checkpoints on the server (the values `params.model` accepts), and whether KataGo is available |
 | POST   | `/api/analyze/` | Top moves, winrates and policy for a position                     |
 | POST   | `/api/winrate/` | Winrate after every move of a game                                |
 
@@ -142,6 +143,7 @@ Notes on `/analyze/`:
 - `params.seed` makes a request reproducible without affecting other requests.
 - Limits are listed under [Environment variables](#environment-variables). There is no rate limiting: the API is meant to run on your own machine.
 - Winrates are percentages for both colours: `{"black": …, "white": …}`.
+- `params.model: "katago"` analyzes with [KataGo](#katago) instead of a LucidTree checkpoint.
 
 <details>
 <summary>Sample Request</summary>
@@ -233,6 +235,30 @@ Notes on `/analyze/`:
 ```
 
 </details>
+
+## KataGo
+
+LucidTree can also analyze with [KataGo](https://github.com/lightvector/KataGo), a much stronger open-source engine, so LucidGo can compare it with v1/v2/v3. KataGo is not bundled: install it yourself, and LucidTree runs it (`katago analysis`) as a background process the first time a request asks for it.
+
+**Install.** On macOS, `brew install katago` is all you need: it installs the binary and networks, and LucidTree finds both. Elsewhere, get a binary from [KataGo's releases](https://github.com/lightvector/KataGo/releases) and a network from [katagotraining.org](https://katagotraining.org/networks/), then either put the network in `models/katago/` and the binary on `PATH`, or set:
+
+| Variable        | Default                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| `KATAGO_PATH`   | `katago` on `PATH`                                                                           |
+| `KATAGO_MODEL`  | the first network (`.bin.gz`) in `models/katago/`, then Homebrew's `share/katago/`; kata1 nets first |
+| `KATAGO_CONFIG` | [`src/lucidtree/katago/default_analysis.cfg`](src/lucidtree/katago/default_analysis.cfg) (keep `reportAnalysisWinratesAs = BLACK` in a custom one) |
+
+`GET /api/models/` reports `"katago": {"available": true, "network": "<name>"}`, or `{"available": false, "reason": "..."}` with what is missing. Restart the server after installing.
+
+**Requests.** Send `params.model: "katago"` to `/analyze/` or `/winrate/`:
+
+- `algo: "mcts"` runs KataGo's search: `params.max_visits` (falls back to `num_simulations`, default 500), `params.wide_root_noise`, and `params.max_time_ms`, capped by the request budget.
+- `algo: "nn"` reads KataGo's raw network (one visit per position), ranking moves by policy; per-move winrates and prediction graphs come from extra one-visit evaluations.
+- `minimax` is a 400. `params.seed` is ignored (KataGo's search is multithreaded). `komi` must be a whole or half number.
+- The response has LucidTree's usual shape, plus `score_lead` (positive = Black ahead) on each top move and in `stats`, `stats.ownership` (361 values from -1 = White to 1 = Black, in LucidTree's index order) when `output.include_ownership` is true, and `stats.network`. Prediction graphs are KataGo's principal variations.
+- On `/winrate/`, `params.komi` and `params.rules` set the scoring (default 6.5, japanese), `params.max_visits` (default 1 = raw network) the search, and each entry also has `score_lead`.
+
+Tests: `tests/test_katago.py` (the real-engine tests run when `KATAGO_PATH` and `KATAGO_MODEL` are set; KataGo's small test net `cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz` is enough).
 
 ## Training the v2 / v3 Network
 
