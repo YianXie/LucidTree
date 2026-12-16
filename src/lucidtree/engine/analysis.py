@@ -285,6 +285,15 @@ def _analyze_position(
     include_visits = False  # only MCTS produces visit counts
     visits: list[int] | None = None
 
+    # Sample the chosen move (top_moves[0]) instead of always taking the best
+    # one: from the root visits (MCTS) or the policy (nn). 0 = deterministic.
+    # Prediction graphs stay deterministic. Minimax ignores it.
+    move_temperature = float(params.get("move_temperature", 0.0) or 0.0)
+    if move_temperature < 0:
+        raise BadRequestError(
+            f"params.move_temperature must be >= 0, but got {move_temperature}."
+        )
+
     match algo:
         case "mcts":
             num_simulations = params.get("num_simulations", 1000)
@@ -320,7 +329,9 @@ def _analyze_position(
             limit = search_time_limit()
             if limit is not None:
                 mcts_kw["max_time_ms"] = limit
-            top_moves, visits = pick_moves_mcts(board, to_play, **mcts_kw)
+            top_moves, visits = pick_moves_mcts(
+                board, to_play, move_temperature=move_temperature, **mcts_kw
+            )
 
             stats = {
                 "model": str(model_name) if model_name is not None else None,
@@ -332,6 +343,7 @@ def _analyze_position(
                 "policy_weight": policy_weight,
                 "select_by": select_by,
                 "include_visits": include_visits,
+                "move_temperature": move_temperature,
                 "simulations_run": mcts_stats.get("simulations_run", num_simulations),
             }
             if use_time_limit:
@@ -370,7 +382,12 @@ def _analyze_position(
                 nn_kw["max_time_ms"] = max_time_ms
 
             model_name, checkpoint_model = load_requested_model(params, device)
-            top_moves = pick_moves_nn(model=checkpoint_model, board=board, **nn_kw)
+            top_moves = pick_moves_nn(
+                model=checkpoint_model,
+                board=board,
+                move_temperature=move_temperature,
+                **nn_kw,
+            )
 
             model = checkpoint_model
             policy_device = device
@@ -378,6 +395,7 @@ def _analyze_position(
             stats = {
                 "model": str(model_name) if model_name is not None else None,
                 "policy_softmax_temperature": policy_softmax_temperature,
+                "move_temperature": move_temperature,
             }
 
             if include_prediction_graphs:

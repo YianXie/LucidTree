@@ -80,6 +80,7 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         _check_number(value, "value_weight")
         _check_number(value, "policy_weight")
         _check_number(value, "temperature", low=0)
+        _check_number(value, "move_temperature", low=0)
         _check_choice(value, "select_by", SELECT_BY_CHOICES)
         _check_bool(value, "use_alpha_beta")
         _check_model_name(value)

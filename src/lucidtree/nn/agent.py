@@ -7,12 +7,13 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from lucidtree.common.paths import get_project_root
 from lucidtree.constants import KOMI, PASS_INDEX, PASS_MOVE_POSITION, RULES, WHITE_COLOR
 from lucidtree.go.board import Board
-from lucidtree.go.coordinates import index_to_row_col
+from lucidtree.go.coordinates import index_to_row_col, row_col_to_index
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 from lucidtree.minimax.search import next_best_moves
@@ -190,6 +191,7 @@ def pick_moves_mcts(
 
     kw = dict(kwargs)
     stats_out = kw.pop("stats_out", None)
+    move_temperature = float(kw.pop("move_temperature", 0.0) or 0.0)
 
     mcts = MCTS(model=model, **kw)
     root = mcts.run(board=board, to_play=to_play, **kw)
@@ -206,7 +208,61 @@ def pick_moves_mcts(
         include_top_moves=include_top_moves,
         include_visits=include_visits,
     )
+
+    if move_temperature > 0.0:
+        # Sample the move to play from the root visits (outside the search, so
+        # the search itself is unchanged). The rest keep their ranking.
+        legal_actions = np.flatnonzero(root.legal_mask)
+        legal_visits = root.N[legal_actions].astype(np.float64)
+        if legal_visits.sum() > 0:
+            chosen = int(
+                legal_actions[sample_move_index(legal_visits, move_temperature)]
+            )
+            top_moves = _put_first(
+                index_to_row_col(chosen), top_moves, include_top_moves
+            )
+            if include_visits:
+                visits = [int(root.N[row_col_to_index(*m)]) for m in top_moves]
     return top_moves, visits
+
+
+def sample_move_index(weights: np.ndarray, temperature: float) -> int:
+    """
+    Draw an index with probability proportional to ``weights ** (1 / temperature)``.
+
+    Uses numpy's global RNG, so a request with ``params.seed`` (which reseeds
+    it) draws the same move every time, and one without draws a fresh one.
+
+    Args:
+        weights (np.ndarray): non-negative weights with a positive sum
+        temperature (float): must be > 0; 1 = proportional, lower = greedier
+
+    Returns:
+        int: the drawn index
+    """
+    weights = np.asarray(weights, dtype=np.float64)
+    # weights ** (1 / T), scaled first so large counts cannot overflow.
+    weights = (weights / weights.max()) ** (1.0 / temperature)
+    return int(np.random.choice(weights.size, p=weights / weights.sum()))
+
+
+def _put_first(
+    move: tuple[int, int], top_moves: list[tuple[int, int]], limit: int
+) -> list[tuple[int, int]]:
+    """`move` followed by the other top moves, at most `limit` in all."""
+    return ([move] + [m for m in top_moves if m != move])[:limit]
+
+
+def _nn_move_is_playable(board: Board, idx: int) -> bool:
+    if idx == PASS_INDEX:
+        return True
+    move_pos = index_to_row_col(idx)
+    return (
+        board.move_is_valid(
+            Move(move_pos[0], move_pos[1], board.get_current_player().get_color())
+        )
+        and board.get_move_at_position(move_pos).is_empty()
+    )
 
 
 @torch.no_grad()
@@ -229,6 +285,7 @@ def pick_moves_nn(
     kw = dict(kwargs)
     device = kw.pop("device", None)
     temperature = kw.pop("temperature", 0.0)
+    move_temperature = float(kw.pop("move_temperature", 0.0) or 0.0)
     include_top_moves = kw.pop("include_top_moves", 1)
 
     if device is None:
@@ -241,22 +298,30 @@ def pick_moves_nn(
 
     top_moves = []
     for idx in order:
-        if idx == PASS_INDEX:
-            top_moves.append(PASS_MOVE_POSITION)
-        else:
-            move_pos = index_to_row_col(idx)
-            if (
-                board.move_is_valid(
-                    Move(
-                        move_pos[0], move_pos[1], board.get_current_player().get_color()
-                    )
-                )
-                and board.get_move_at_position(move_pos).is_empty()
-            ):
-                top_moves.append(move_pos)
+        if _nn_move_is_playable(board, idx):
+            top_moves.append(
+                PASS_MOVE_POSITION if idx == PASS_INDEX else index_to_row_col(idx)
+            )
 
         if len(top_moves) >= include_top_moves:
             break
+
+    if move_temperature > 0.0:
+        # Sample the move to play from the policy at move_temperature, skipping
+        # illegal points. The rest keep their ranking.
+        weights = probs.detach().cpu().double().numpy().copy()
+        if temperature > 0.0:
+            # Undo the display temperature: probs ** T is the unscaled policy.
+            weights = weights**temperature
+        while weights.sum() > 0:
+            idx = sample_move_index(weights, move_temperature)
+            if _nn_move_is_playable(board, idx):
+                chosen = (
+                    PASS_MOVE_POSITION if idx == PASS_INDEX else index_to_row_col(idx)
+                )
+                top_moves = _put_first(chosen, top_moves, include_top_moves)
+                break
+            weights[idx] = 0.0
 
     return top_moves
 

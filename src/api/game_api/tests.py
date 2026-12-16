@@ -357,6 +357,8 @@ class TestParamValidation:
             {"dirichlet_epsilon": 1.5},
             {"value_weight": "1"},
             {"policy_weight": None, "temperature": -1},
+            {"move_temperature": -0.5},
+            {"move_temperature": "hot"},
             {"select_by": "random"},
             {"use_alpha_beta": "yes"},
             {"model": "../../etc/passwd"},
