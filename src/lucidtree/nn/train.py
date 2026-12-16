@@ -530,11 +530,24 @@ def load_datasets(
         )
         return train, val, test
     splits = {split: _split_dirs(args, split) for split in ("train", "val", "test")}
-    for split in ("train", "val"):
-        if not splits[split][0]:
-            names = ", ".join(str(d / split) for d in args.data)
-            raise SystemExit(f"No {split} shards in {names}")
+    # Every --data directory must add training data: a mistyped or missing
+    # directory would otherwise just shrink the mix without a word.
+    missing = [d / "train" for d in args.data if d / "train" not in splits["train"][0]]
+    if missing:
+        names = ", ".join(map(str, missing))
+        raise SystemExit(f"No training shards (*.npz) in {names}")
+    if not splits["val"][0]:
+        names = ", ".join(str(d / "val") for d in args.data)
+        raise SystemExit(f"No val shards in {names}")
     probe = PackedPolicyValueDataset(*splits["train"])
+    logger = logging.getLogger("training")
+    for directory in splits["train"][0]:
+        count = sum(
+            n
+            for p, n in zip(probe.shard_paths, probe.shard_lengths, strict=True)
+            if p.parent == directory
+        )
+        logger.info("Train positions from %s: %d", directory, count)
     if args.value_target is None:
         args.value_target = "mix" if probe.has_search_value else "outcome"
     if args.soft_policy == "auto":
