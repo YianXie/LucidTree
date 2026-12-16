@@ -20,6 +20,7 @@ the main process, which writes:
 
 from __future__ import annotations
 
+import gc
 import json
 import multiprocessing as mp
 import queue
@@ -42,6 +43,7 @@ from lucidtree.selfplay.game import (
 )
 
 SPLITS = ("train", "val")
+GC_THRESHOLD = 100_000
 
 
 @dataclass
@@ -57,6 +59,10 @@ class RunConfig:
     seed: int = 0
     referee: str | None = None
     save_sgf: bool = False
+    # Games each worker plays at once, their network evaluations batched
+    # together (see lucidtree.selfplay.batching). 1 = one game at a time,
+    # batch-1 evaluations, as before.
+    concurrent_games: int = 1
 
 
 def resolve_model_path(model: str) -> Path:
@@ -142,6 +148,118 @@ class RefereeScorer:
         self._client = None
 
 
+def _take_game(remaining: Any) -> bool:
+    """Claim one of the games still to play (shared by all workers)."""
+    with remaining.get_lock():
+        if remaining.value <= 0:
+            return False
+        remaining.value -= 1
+        return True
+
+
+class _PausedScorer:
+    """A referee whose (slow) scoring does not hold up the other games' batches."""
+
+    def __init__(self, scorer: RefereeScorer, evaluator: Any) -> None:
+        self.scorer = scorer
+        self.evaluator = evaluator
+
+    @property
+    def last_error(self) -> str | None:
+        return self.scorer.last_error
+
+    def __call__(
+        self, board: Any, moves: list[str], komi: float
+    ) -> tuple[int | None, str] | None:
+        with self.evaluator.paused():
+            return self.scorer(board, moves, komi)
+
+
+def _play_games(
+    worker_id: int,
+    slot: int,
+    model: Any,
+    device: Any,
+    config: RunConfig,
+    selfplay: SelfPlayConfig,
+    remaining: Any,
+    results: Any,
+    evaluator: Any = None,
+) -> None:
+    """Play games until none remain. `slot` numbers the game threads of a worker."""
+    # Slot 0 keeps the seeds of a one-game-at-a-time worker.
+    seed = config.seed * 1_000_003 + worker_id + slot * 7_919
+    spawn_key = (
+        (config.seed, worker_id) if slot == 0 else (config.seed, worker_id, slot)
+    )
+    rng = np.random.default_rng(spawn_key)
+    picker = make_picker(model, device, selfplay, seed=seed)
+    scorer: Any = RefereeScorer(config.referee) if config.referee else None
+    if scorer is not None and evaluator is not None:
+        scorer = _PausedScorer(scorer, evaluator)
+    while _take_game(remaining):
+        start = time.perf_counter()
+        record = play_game(picker, selfplay, rng, score_game=scorer)
+        split = "val" if rng.random() < config.val_fraction else "train"
+        results.put(("game", worker_id, split, record, time.perf_counter() - start))
+
+
+def _play_concurrently(
+    worker_id: int,
+    model: Any,
+    device: Any,
+    config: RunConfig,
+    selfplay: SelfPlayConfig,
+    remaining: Any,
+    results: Any,
+) -> None:
+    """`config.concurrent_games` game threads sharing one batched evaluator."""
+    import threading
+
+    import torch
+
+    from lucidtree.selfplay.batching import BatchedModel, BatchEvaluator
+
+    evaluator = BatchEvaluator(model, device)
+    proxy = BatchedModel(evaluator).eval()
+    cpu = torch.device("cpu")
+    failures: list[BaseException] = []
+
+    def game_thread(slot: int) -> None:
+        evaluator.register()
+        try:
+            _play_games(
+                worker_id,
+                slot,
+                proxy,
+                cpu,
+                config,
+                selfplay,
+                remaining,
+                results,
+                evaluator,
+            )
+        except BaseException as exc:  # noqa: BLE001 - re-raised by the worker
+            failures.append(exc)
+        finally:
+            evaluator.unregister()
+
+    threads = [
+        threading.Thread(target=game_thread, args=(slot,), name=f"game-{slot}")
+        for slot in range(config.concurrent_games)
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        evaluator.close()
+    results.put(("stats", worker_id, "", evaluator.stats(), 0.0))
+    if failures:
+        raise failures[0]
+
+
 def _worker(
     worker_id: int,
     config: RunConfig,
@@ -154,6 +272,10 @@ def _worker(
     from lucidtree.nn.agent import load_model
 
     try:
+        # A search allocates ~360 objects per simulation (Board.copy), so the
+        # default threshold runs the cycle collector constantly: raising it is
+        # ~1.5x on the Python side of a simulation, with no memory growth.
+        gc.set_threshold(GC_THRESHOLD, 20, 20)
         torch.set_num_threads(config.threads)
         device = torch.device(config.device)
         model = load_model(
@@ -163,18 +285,14 @@ def _worker(
         seed = config.seed * 1_000_003 + worker_id
         torch.manual_seed(seed)
         np.random.seed(seed % 2**32)  # Dirichlet noise uses the global NumPy RNG
-        rng = np.random.default_rng((config.seed, worker_id))
-        picker = make_picker(model, device, selfplay, seed=seed)
-        scorer = RefereeScorer(config.referee) if config.referee else None
-        while True:
-            with remaining.get_lock():
-                if remaining.value <= 0:
-                    break
-                remaining.value -= 1
-            start = time.perf_counter()
-            record = play_game(picker, selfplay, rng, score_game=scorer)
-            split = "val" if rng.random() < config.val_fraction else "train"
-            results.put(("game", worker_id, split, record, time.perf_counter() - start))
+        if config.concurrent_games > 1:
+            _play_concurrently(
+                worker_id, model, device, config, selfplay, remaining, results
+            )
+        else:
+            _play_games(
+                worker_id, 0, model, device, config, selfplay, remaining, results
+            )
     except Exception as exc:  # noqa: BLE001 - reported to the main process
         results.put(("error", worker_id, repr(exc), None, 0.0))
     finally:
@@ -240,8 +358,8 @@ def run(
     config: RunConfig, selfplay: SelfPlayConfig, log: Any = print
 ) -> dict[str, Any]:
     """Play `config.games` games and write shards; returns the summary."""
-    if config.games < 1 or config.workers < 1:
-        raise ValueError("games and workers must be at least 1")
+    if config.games < 1 or config.workers < 1 or config.concurrent_games < 1:
+        raise ValueError("games, workers and concurrent_games must be at least 1")
     model_path = resolve_model_path(config.model)
     if not model_path.exists():
         raise FileNotFoundError(f"{model_path} not found")
@@ -288,6 +406,8 @@ def run(
 
     summaries: list[dict[str, Any]] = []
     errors: list[str] = []
+    batches = 0
+    batched_evaluations = 0
     done = 0
     try:
         with (config.out / "games.jsonl").open("a") as games_log:
@@ -300,6 +420,9 @@ def run(
                     continue
                 if kind == "done":
                     done += 1
+                elif kind == "stats":
+                    batches += record["batches"]
+                    batched_evaluations += record["evaluations"]
                 elif kind == "error":
                     errors.append(f"worker {worker_id}: {text}")
                     log(f"worker {worker_id} failed: {text}")
@@ -337,6 +460,8 @@ def run(
                 proc.terminate()
 
     result = summarize(summaries, time.perf_counter() - start)
+    result["concurrent_games"] = config.concurrent_games
+    result["mean_batch_size"] = batched_evaluations / batches if batches else None
     result["errors"] = errors
     result["shards"] = {
         split: writer.written_shards for split, writer in writers.items()

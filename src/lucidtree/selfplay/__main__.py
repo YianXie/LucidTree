@@ -37,6 +37,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--threads", type=int, default=1, help="torch threads per worker"
     )
+    parser.add_argument(
+        "--concurrent-games",
+        type=int,
+        default=1,
+        help="games each worker plays at once, with their network evaluations "
+        "run as one batch (for --device mps/cuda, e.g. 64 with 2-4 workers); "
+        "1 = one game at a time (default)",
+    )
     parser.add_argument("--generation", type=int, default=defaults.generation)
     parser.add_argument("--full-sims", type=int, default=defaults.full_sims)
     parser.add_argument("--fast-sims", type=int, default=defaults.fast_sims)
@@ -132,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         referee=args.referee,
         save_sgf=args.save_sgf,
+        concurrent_games=args.concurrent_games,
     )
     summary = run(config, selfplay, log=lambda line: print(line, file=sys.stderr))
     print(json.dumps(summary, indent=2))
