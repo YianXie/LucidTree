@@ -141,6 +141,7 @@ Notes on `/analyze/`:
 - `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
+- `params.move_temperature` (default 0 = always the best move) samples the first top move, the one to play: from the MCTS visit counts or the network policy, raised to 1/T (1 = proportional, lower = greedier). Without it every request for a position returns the same move; `params.temperature` only rescales the returned policy. Combine it with `params.seed` for a reproducible draw. Minimax and KataGo ignore it.
 - Limits are listed under [Environment variables](#environment-variables). There is no rate limiting: the API is meant to run on your own machine.
 - Winrates are percentages for both colours: `{"black": …, "white": …}`.
 - `params.model: "katago"` analyzes with [KataGo](#katago) instead of a LucidTree checkpoint.

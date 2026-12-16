@@ -243,7 +243,12 @@ MCTS specifics worth knowing before touching it:
   changes which node gets selected, i.e. changes the algorithm.
 
 `engine/analysis.py::analyze_position` dispatches on the request's `algo` (`"mcts"`, `"nn"`,
-`"minimax"`), and handles `params` such as `seed` and `max_time_ms`. All algorithms require a
+`"minimax"`), and handles `params` such as `seed` and `max_time_ms`. Every algorithm is
+deterministic by default (no Dirichlet noise, best move taken), so `seed` alone changes nothing:
+`params.temperature` only rescales the returned policy numbers. `params.move_temperature` (> 0)
+samples `top_moves[0]` from root visits ** (1/T) (MCTS, after the search, so the golden master is
+unaffected) or the policy at T (nn); the other top moves keep their order, prediction graphs stay
+greedy, minimax ignores it. Draws use numpy's global RNG, so `seed` makes them reproducible. All algorithms require a
 19×19 board; anything else raises `BadRequestError`.
 
 ### Strength measurement (`lucidtree.gtp`)
