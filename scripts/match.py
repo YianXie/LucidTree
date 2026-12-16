@@ -15,9 +15,17 @@ Play two GTP engines against each other and report the Elo difference.
         --engine-b "gnugo --mode gtp --level 10 --chinese-rules" --name-a lucidtree \\
         --name-b gnugo10 --games 50 --parallel 4 --openings data/raw/sgf
 
+    # gate a candidate: stop as soon as "+35 Elo" or "no better" is clear
+    uv run python -m scripts.match --engine-a "... --model models/gen002.pt ..." \\
+        --engine-b "... --model models/gen001.pt ..." --games 400 --sprt --out matches/gate
+
 Each pair of games shares an opening with colours swapped. Results stream to
 stdout as games finish; with --out, every game is also saved as SGF plus one
-JSON line in results.jsonl, and each engine's stderr goes to logs/.
+JSON line in results.jsonl, each engine's stderr goes to logs/, and the final
+numbers go to summary.json.
+
+With --sprt the exit code is the verdict: 0 = A is stronger (H1 accepted),
+1 = it is not (H0 accepted), 3 = undecided after --games games.
 
 See lucidtree.gtp.match for how games are ended, scored and forfeited.
 """
@@ -25,6 +33,7 @@ See lucidtree.gtp.match for how games are ended, scored and forfeited.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import random
 import sys
@@ -35,6 +44,8 @@ from lucidtree.gtp.match import (
     EloEstimate,
     GameResult,
     MatchConfig,
+    MatchSummary,
+    SprtConfig,
     load_openings,
     run_match,
 )
@@ -95,7 +106,55 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="seconds an engine may take per command (default: 600)",
     )
     parser.add_argument("--seed", type=int, default=0, help="opening shuffle seed")
+    parser.add_argument(
+        "--sprt",
+        action="store_true",
+        help="stop early with a sequential test of H1 (A is --sprt-elo1 stronger) "
+        "against H0 (--sprt-elo0); --games is then the most to play",
+    )
+    parser.add_argument("--sprt-elo0", type=float, default=0.0)
+    parser.add_argument("--sprt-elo1", type=float, default=35.0)
+    parser.add_argument("--sprt-alpha", type=float, default=0.05)
+    parser.add_argument("--sprt-beta", type=float, default=0.05)
     return parser.parse_args(argv)
+
+
+def summary_dict(args: argparse.Namespace, summary: MatchSummary) -> dict[str, object]:
+    """The match's final numbers, as written to summary.json."""
+    elo = summary.elo
+
+    def finite(value: float) -> float | None:
+        return value if math.isfinite(value) else None
+
+    sprt = None
+    if summary.sprt is not None:
+        sprt = {
+            "elo0": args.sprt_elo0,
+            "elo1": args.sprt_elo1,
+            "alpha": args.sprt_alpha,
+            "beta": args.sprt_beta,
+            "llr": summary.sprt.llr,
+            "lower": summary.sprt.lower,
+            "upper": summary.sprt.upper,
+            "decision": summary.sprt.decision,
+        }
+    return {
+        "name_a": args.name_a,
+        "name_b": args.name_b,
+        "games": elo.games,
+        "wins": elo.wins,
+        "draws": elo.draws,
+        "losses": elo.losses,
+        "score": elo.score,
+        "elo": finite(elo.elo),
+        "elo_low": finite(elo.elo_low),
+        "elo_high": finite(elo.elo_high),
+        "black_wins": summary.black_wins,
+        "void_games": summary.void_games,
+        "capped_games": summary.capped_games,
+        "duplicate_games": summary.duplicate_games,
+        "sprt": sprt,
+    }
 
 
 def format_elo(elo: EloEstimate) -> str:
@@ -142,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
         referee=args.referee,
         out_dir=args.out,
         timeout=args.timeout,
+        sprt=SprtConfig(args.sprt_elo0, args.sprt_elo1, args.sprt_alpha, args.sprt_beta)
+        if args.sprt
+        else None,
     )
 
     def report(result: GameResult, elo: EloEstimate) -> None:
@@ -189,7 +251,23 @@ def main(argv: list[str] | None = None) -> int:
             f"  Warning: {summary.duplicate_games} game(s) duplicated another game "
             "move for move; use --openings or engine --randomize-moves for variety"
         )
-    return 0
+    if args.out:
+        (args.out / "summary.json").write_text(
+            json.dumps(summary_dict(args, summary), indent=2) + "\n"
+        )
+    if summary.sprt is None:
+        return 0
+    sprt = summary.sprt
+    verdict = {
+        "H1": f"{args.name_a} is stronger (H1: {args.sprt_elo1:+g} Elo accepted)",
+        "H0": f"{args.name_a} is not stronger (H0: {args.sprt_elo0:+g} Elo accepted)",
+        None: f"undecided after {played} games",
+    }[sprt.decision]
+    print(
+        f"  SPRT: {verdict}; LLR {sprt.llr:+.2f} "
+        f"(bounds {sprt.lower:+.2f}, {sprt.upper:+.2f})"
+    )
+    return {"H1": 0, "H0": 1, None: 3}[sprt.decision]
 
 
 if __name__ == "__main__":

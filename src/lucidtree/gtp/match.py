@@ -445,6 +445,57 @@ def estimate_elo(scores: list[float]) -> EloEstimate:
     )
 
 
+@dataclass
+class SprtConfig:
+    """
+    A sequential probability ratio test of "A is `elo1` stronger than B" (H1)
+    against "A is `elo0` stronger" (H0), with error rates `alpha` (accepting
+    H1 when H0 holds) and `beta` (accepting H0 when H1 holds).
+    """
+
+    elo0: float = 0.0
+    elo1: float = 35.0
+    alpha: float = 0.05
+    beta: float = 0.05
+
+    def __post_init__(self) -> None:
+        if not self.elo1 > self.elo0:
+            raise ValueError("SPRT needs elo1 > elo0")
+        if not (0.0 < self.alpha < 0.5 and 0.0 < self.beta < 0.5):
+            raise ValueError("SPRT alpha and beta must be in (0, 0.5)")
+
+
+@dataclass
+class SprtResult:
+    """Where the test stands: `decision` is "H1", "H0" or None (keep playing)."""
+
+    llr: float
+    lower: float
+    upper: float
+    decision: str | None
+
+
+def _elo_to_score(elo: float) -> float:
+    return 1.0 / (1.0 + 10.0 ** (-elo / 400.0))
+
+
+def sprt_status(scores: list[float], config: SprtConfig) -> SprtResult:
+    """
+    The log-likelihood ratio of H1 over H0 after `scores` (1 win, 0.5 draw,
+    0 loss for A), under the logistic Elo model with each game a win or a
+    loss; a draw counts as half of each. H1 is accepted once the ratio
+    reaches log((1 - beta) / alpha), H0 once it falls to log(beta / (1 - alpha)).
+    """
+    p0, p1 = _elo_to_score(config.elo0), _elo_to_score(config.elo1)
+    wins = sum(scores)
+    losses = len(scores) - wins
+    llr = wins * math.log(p1 / p0) + losses * math.log((1.0 - p1) / (1.0 - p0))
+    lower = math.log(config.beta / (1.0 - config.alpha))
+    upper = math.log((1.0 - config.beta) / config.alpha)
+    decision = "H1" if llr >= upper else "H0" if llr <= lower else None
+    return SprtResult(llr=llr, lower=lower, upper=upper, decision=decision)
+
+
 def write_sgf(path: Path, result: GameResult, komi: float) -> None:
     """Save a finished game as SGF."""
     game = sgf.Sgf_game(size=BOARD_SIZE)
@@ -478,6 +529,9 @@ class MatchConfig:
     referee: str | None = None
     out_dir: Path | None = None
     timeout: float = 600.0
+    # With a test, `games` is the most to play: the match stops handing out
+    # games once the test decides (games already under way still count).
+    sprt: SprtConfig | None = None
 
 
 @dataclass
@@ -488,6 +542,7 @@ class MatchSummary:
     void_games: int
     duplicate_games: int
     capped_games: int = 0  # stopped at max_moves instead of ending normally
+    sprt: SprtResult | None = None  # None without MatchConfig.sprt
 
 
 def schedule(config: MatchConfig) -> list[tuple[int, bool, list[ColoredMove]]]:
@@ -524,6 +579,7 @@ def run_match(
 
     results: list[GameResult] = []
     lock = threading.Lock()
+    decided = threading.Event()  # the SPRT reached a decision: start no more games
     sgf_dir = config.out_dir / "sgf" if config.out_dir else None
     log_dir = config.out_dir / "logs" if config.out_dir else None
     for directory in (sgf_dir, log_dir):
@@ -549,6 +605,8 @@ def run_match(
 
         try:
             while True:
+                if decided.is_set():
+                    return
                 try:
                     index, a_is_black, opening = tasks.get_nowait()
                 except queue.Empty:
@@ -579,6 +637,8 @@ def run_match(
                     if jsonl:
                         with jsonl.open("a") as handle:
                             handle.write(json.dumps(asdict(result)) + "\n")
+                    if config.sprt and _sprt_for(results, config).decision:
+                        decided.set()
                     if on_result:
                         on_result(result, _elo_for(results, config.name_a))
         finally:
@@ -608,7 +668,14 @@ def run_match(
         void_games=sum(1 for r in results if r.reason == "error"),
         duplicate_games=len(digests) - len(set(digests)),
         capped_games=sum(1 for r in results if r.reason == "max_moves"),
+        sprt=_sprt_for(results, config) if config.sprt else None,
     )
+
+
+def _sprt_for(results: list[GameResult], config: MatchConfig) -> SprtResult:
+    assert config.sprt is not None  # noqa: S101 - callers check
+    scores = [s for r in results if (s := r.score_for(config.name_a)) is not None]
+    return sprt_status(scores, config.sprt)
 
 
 def _elo_for(results: list[GameResult], name: str) -> EloEstimate:
