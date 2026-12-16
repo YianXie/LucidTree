@@ -274,8 +274,9 @@ broken `--referee` command fails at once. Homebrew's arm64 GnuGo asserts during 
 build (`CFLAGS="-O0 -g -fno-strict-aliasing"`).
 
 Training on it (plan phase 2): `train.py --data` takes several directories, read as one dataset,
-each optionally `DIR:FRACTION` of its shards (a directory without a split, e.g. self-play's missing
-`test/`, adds nothing; no test shards at all skips the test evaluation). `--soft-policy auto` (default)
+each optionally `DIR:FRACTION` of its shards (each must have `train/` shards, else it exits; a missing
+`val/`/`test/`, e.g. self-play's `test/`, adds nothing; no test shards at all skips the test evaluation;
+the log lists train positions per directory). `--soft-policy auto` (default)
 turns on `PackedPolicyValueDataset(soft_policy=True)` when any training shard has `pi_idx`: policy
 targets become dense `(B, 362)` distributions (visits where stored, one-hot of `y_policy` elsewhere),
 augmented with the planes, and fast-search positions get an all-zero row unless

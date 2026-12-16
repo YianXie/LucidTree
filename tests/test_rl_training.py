@@ -281,3 +281,19 @@ def test_init_from_rejects_other_planes(tmp_path: Path, generation: Path) -> Non
                 "--epochs", "1",
             ]
         )  # fmt: skip
+
+
+def test_data_dir_without_training_shards_is_an_error(
+    generation: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    common = [
+        "--arch", "v3", "--out", str(tmp_path / "x.pt"), "--device", "cpu",
+        "--no-plot", "--epochs", "1", "--blocks", "1", "--channels", "8",
+    ]  # fmt: skip
+    with pytest.raises(SystemExit, match="processed_v3"):
+        train_main(
+            [*common, "--data", str(generation), f"{tmp_path}/processed_v3:0.01"]
+        )
+    with caplog.at_level(logging.INFO, logger="training"):
+        train_main([*common, "--data", str(generation), "--batch-size", "16"])
+    assert f"Train positions from {generation / 'train'}:" in caplog.text
