@@ -381,6 +381,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="fraction of shards to use (for quick trial runs)",
     )
     parser.add_argument(
+        "--shard-cache",
+        type=int,
+        default=4,
+        help="shards each loader worker keeps decompressed and shuffles together "
+        "(default 4). Batches only mix positions from that many shards, so with "
+        "several --data directories raise it towards the total shard count (each "
+        "shard costs ~50 MB per worker) to mix the sources evenly",
+    )
+    parser.add_argument(
         "--value-target",
         choices=PackedPolicyValueDataset.VALUE_TARGETS,
         default=None,
@@ -559,6 +568,7 @@ def load_datasets(
         "mask_pro_komi": args.mask_pro_komi,
         "soft_policy": args.soft_policy == "on",
         "policy_full_search_only": not args.policy_all_searches,
+        "shard_cache_size": args.shard_cache,
     }
     train = PackedPolicyValueDataset(
         *splits["train"], seed=args.seed, augment=True, **options

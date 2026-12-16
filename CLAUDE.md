@@ -70,6 +70,14 @@ uv run python -m lucidtree.selfplay --model v3 --games 2000 --workers 12 --out d
 uv run python -m lucidtree.selfplay --model v3 --games 2000 --device mps --workers 3 --concurrent-games 64 \
     --out data/selfplay/gen000 --referee "$HOME/opt/gnugo/bin/gnugo --mode gtp --chinese-rules"
 
+# RL gate (plan phase 3): candidate vs best under an SPRT; exit 0 = stronger, 1 = not, 3 = undecided
+uv run python -m scripts.match --engine-a "python -m lucidtree.gtp --model models/gen002.pt --sims 200 --threads 1" \
+    --engine-b "python -m lucidtree.gtp --model models/gen001.pt --sims 200 --threads 1" --name-a gen002 --name-b gen001 \
+    --games 400 --parallel 8 --openings data/raw/sgf --sprt --out matches/rl/gen002-vs-gen001
+# RL loop (plan phase 4): self-play -> train -> gate -> promote; resumable, state in data/rl/state.json
+uv run python -m scripts.rl_loop --best models/gen001.pt --generation 1 --iterations 3 \
+    --referee "$HOME/opt/gnugo/bin/gnugo --mode gtp --chinese-rules"   # later runs: drop --best/--generation
+
 # Regenerate the MCTS golden master (only when the search is meant to change)
 uv run python tests/golden/generate_golden.py
 ```
@@ -117,7 +125,7 @@ src/
     common/       # Shared exceptions and request-parsing utilities
 tests/            # pytest suite
   golden/         # MCTS golden master: generate_golden.py + golden.npz
-scripts/          # ci-local.sh, download_checkpoint.py, download_data.py, match.py, bench_selfplay.py
+scripts/          # ci-local.sh, download_checkpoint.py, download_data.py, match.py, bench_selfplay.py, rl_loop.py
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
@@ -297,6 +305,21 @@ augmented with the planes, and fast-search positions get an all-zero row unless
 matches `F.cross_entropy` (label smoothing included) on one-hot rows; accuracy uses the target's argmax.
 `--init-from CHECKPOINT` starts from its weights and architecture with a fresh optimizer/schedule and
 stores `init_from` in the checkpoint (kept across `--resume`, which it can't be combined with).
+
+The gate and the loop (plan phases 3-4). `MatchConfig.sprt` (`scripts.match --sprt`, `--sprt-elo0/-elo1/-alpha/-beta`,
+default H0 0 vs H1 +35 Elo at 5%/5%) makes `--games` a maximum: `match.sprt_status` is Wald's test on wins/losses under
+the logistic Elo model (a draw = half of each), and once it decides no new game starts (games under way still count).
+`scripts.match --out` also writes `summary.json`, and with `--sprt` the exit code is the verdict (0 H1, 1 H0, 3 undecided).
+`scripts/rl_loop.py` runs one iteration per generation g: `best` plays `data/selfplay/gen<g>`; `models/gen<g+1>.pt` trains
+from `best` (`--init-from`) on the last `--window` (4) generations plus `--replay` (`data/processed_v3:0.01`) with
+`--shard-cache 16`; the gate plays candidate vs `best`, and only an H1 verdict promotes (H0 or undecided keeps `best`, whose
+next games still join the window). The resign threshold then follows that generation's no-resign games
+(`next_resign_threshold`: halved above `--max-false-resign` 5%, x1.25 under half of it, clamped to 0.002-0.05, untouched
+under 20 checked games). Each step is a subprocess, skipped when its output is complete (`summary.json` for self-play and the
+gate, `current.trained` + the file for the candidate), so rerunning the same command resumes; half-written self-play/gate
+directories are renamed `<name>.partial-N`, never deleted. `--selfplay-args/--train-args/--gate-args` pass extra flags
+through. `train.py --shard-cache N` (default 4) sets how many shards each loader worker keeps and shuffles together: with
+4, batches come from 4 shards at a time, so a mix of small sources arrives in long single-source stretches.
 
 ### REST API (`src/api/`)
 
