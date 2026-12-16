@@ -66,6 +66,9 @@ uv run python -m scripts.bench_selfplay --model v3 --out bench-selfplay.json
 # RL self-play (plan phase 1): games with the unchanged MCTS -> shards with soft visit targets
 uv run python -m lucidtree.selfplay --model v3 --games 2000 --workers 12 --out data/selfplay/gen000 \
     --referee "$HOME/opt/gnugo/bin/gnugo --mode gtp --chinese-rules"
+# Same, with network evaluations batched across games on the GPU (plan phase 5)
+uv run python -m lucidtree.selfplay --model v3 --games 2000 --device mps --workers 3 --concurrent-games 64 \
+    --out data/selfplay/gen000 --referee "$HOME/opt/gnugo/bin/gnugo --mode gtp --chinese-rules"
 
 # Regenerate the MCTS golden master (only when the search is meant to change)
 uv run python tests/golden/generate_golden.py
@@ -97,7 +100,7 @@ src/
     minimax/      # Alpha-beta pruning
     gtp/          # GTP engine (engine.py, `python -m lucidtree.gtp`) and match runner (match.py)
     katago/       # External KataGo engine: engine.py (`katago analysis` subprocess), analysis.py (request mapping)
-    selfplay/     # RL self-play: game.py (one game -> positions), runner.py (workers, shards)
+    selfplay/     # RL self-play: game.py (one game -> positions), runner.py (workers, shards), batching.py (cross-game batches)
     nn/           # Neural network model, training, inference
       model.py       # PolicyValueModel base, PolicyValueNetwork (v1), ResNetPolicyValueNetwork (v2), build_model
       agent.py       # load_model + pick_moves_{mcts,nn,minimax}, get_policy_value
@@ -272,6 +275,16 @@ else by the naive count (`scored_by` says which, including "naive (referee faile
 reason in `referee_error`). `RefereeScorer.check()` starts the referee and plays a move before any game, so a
 broken `--referee` command fails at once. Homebrew's arm64 GnuGo asserts during scoring: use a source
 build (`CFLAGS="-O0 -g -fno-strict-aliasing"`).
+
+`--concurrent-games N` (plan phase 5, `selfplay/batching.py`) batches network evaluations across
+games without touching the search: each worker runs N games in threads, each with the unmodified
+`MCTS.run` and a `BatchedModel` whose forward pass blocks in a `BatchEvaluator`. When every
+registered game thread is waiting, the last one runs the whole batch on `--device`; only one game
+thread runs at a time (woken one by one), so there is no evaluator thread and no GIL fight. Referee
+scoring runs inside `evaluator.paused()`. Batched (and MPS) outputs differ from batch-1 CPU ones in
+the low bits, so games are not bit-identical to a `--concurrent-games 1` run. Python work is serial
+per process (use 2-4 workers); `summary.json` reports `mean_batch_size`. Workers also raise the GC
+threshold (`runner.GC_THRESHOLD`): ~1.5x on the Python side of a simulation.
 
 Training on it (plan phase 2): `train.py --data` takes several directories, read as one dataset,
 each optionally `DIR:FRACTION` of its shards (a directory without a split, e.g. self-play's missing
