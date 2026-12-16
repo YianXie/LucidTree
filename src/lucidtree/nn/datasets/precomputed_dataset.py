@@ -5,13 +5,18 @@ import os
 import random
 import zipfile
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset, Sampler
+
+from lucidtree.constants import BOARD_SIZE
+
+# 361 board points + pass: the length of a policy vector.
+NUM_POLICY_OUTPUTS = BOARD_SIZE * BOARD_SIZE + 1
 
 
 def _npz_length(path: Path, key: str = "X") -> int:
@@ -52,17 +57,21 @@ class NPZPolicyValueDataset(Dataset[Any]):
 
     def __init__(
         self,
-        path: Path,
-        percentage: float = 1.0,
+        path: Path | Sequence[Path],
+        percentage: float | Sequence[float] = 1.0,
         shard_cache_size: int = 4,
         seed: int | None = 0,
     ) -> None:
         """
-        Initialize a dataset from a given directory containing `.npz` files
+        Initialize a dataset from one or more directories containing `.npz` files
 
         Args:
-            path (Path): the path to the directory containing all the NPZ datasets
-            percentage (float, optional): what percent of NPZ datasets should be loaded. Defaults to 1.0.
+            path (Path | Sequence[Path]): the directory with the NPZ shards, or
+                several directories whose shards are read as one dataset (a
+                directory with no shards then adds nothing)
+            percentage (float | Sequence[float], optional): what percent of each
+                directory's shards should be loaded: one value for every
+                directory, or one per directory. Defaults to 1.0.
             shard_cache_size (int, optional): how many decompressed shards to keep
                 in memory (per DataLoader worker). Defaults to 4.
             seed (int | None, optional): seed for shuffling the shard list (which
@@ -74,18 +83,30 @@ class NPZPolicyValueDataset(Dataset[Any]):
             ValueError: if directory path is invalid
             FileNotFoundError: if no .npz shards are found
         """
-        if not 0.0 < percentage <= 1.0:
-            raise ValueError("Percentage must be between 0.0 and 1.0")
-        if not path.is_dir():
-            raise ValueError("Invalid path. Expecting a directory.")
+        paths = [path] if isinstance(path, Path) else list(path)
+        if isinstance(percentage, int | float):
+            percentages = [float(percentage)] * len(paths)
+        else:
+            percentages = [float(p) for p in percentage]
+        if not paths or len(percentages) != len(paths):
+            raise ValueError("Expecting one percentage per directory")
 
-        shard_paths = sorted(path.glob("*.npz"))
-        if not shard_paths:
-            raise FileNotFoundError(f"No .npz shards found in {path}")
-
-        random.Random(seed).shuffle(shard_paths)
-        max_shards = max(1, int(len(shard_paths) * percentage))
-        self.shard_paths = shard_paths[:max_shards]
+        self.shard_paths: list[Path] = []
+        for directory, fraction in zip(paths, percentages, strict=True):
+            if not 0.0 < fraction <= 1.0:
+                raise ValueError("Percentage must be between 0.0 and 1.0")
+            if not directory.is_dir():
+                raise ValueError(f"Invalid path {directory}. Expecting a directory.")
+            shard_paths = sorted(directory.glob("*.npz"))
+            if not shard_paths:
+                continue
+            random.Random(seed).shuffle(shard_paths)
+            max_shards = max(1, int(len(shard_paths) * fraction))
+            self.shard_paths.extend(shard_paths[:max_shards])
+        if not self.shard_paths:
+            raise FileNotFoundError(
+                f"No .npz shards found in {', '.join(map(str, paths))}"
+            )
 
         self.shard_lengths: list[int] = [_npz_length(sp) for sp in self.shard_paths]
         # offsets[i] is the global index of shard i's first sample.
@@ -233,14 +254,22 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     `mask_pro_komi=True`. The trainer leaves masked positions out of the value loss
     (:func:`lucidtree.nn.evaluate.masked_value_mse`) but still trains the policy
     on them.
+
+    With `soft_policy=True` the policy target is a dense ``(batch, 362)`` float
+    distribution instead of a move index: the search's visit distribution
+    (``pi_idx``/``pi_prob``, written by :mod:`lucidtree.selfplay`) where a shard
+    has one, else a one-hot of ``y_policy``. With `policy_full_search_only`
+    (the default) self-play positions from fast searches (``full_search`` = 0)
+    get an all-zero row, which :func:`lucidtree.nn.evaluate.policy_loss` leaves
+    out of the policy loss; they still train the value head.
     """
 
     VALUE_TARGETS = ("outcome", "search", "mix")
 
     def __init__(
         self,
-        path: Path,
-        percentage: float = 1.0,
+        path: Path | Sequence[Path],
+        percentage: float | Sequence[float] = 1.0,
         shard_cache_size: int = 4,
         seed: int | None = 0,
         *,
@@ -249,6 +278,8 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         value_mix: float = 0.5,
         value_komi_range: tuple[float, float] | None = None,
         mask_pro_komi: bool = False,
+        soft_policy: bool = False,
+        policy_full_search_only: bool = True,
     ) -> None:
         super().__init__(path, percentage, shard_cache_size, seed)
         if value_target not in self.VALUE_TARGETS:
@@ -258,12 +289,15 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         self.value_mix = value_mix
         self.value_komi_range = value_komi_range
         self.mask_pro_komi = mask_pro_komi
+        self.soft_policy = soft_policy
+        self.policy_full_search_only = policy_full_search_only
         self.base_seed = 0 if seed is None else seed
         self._rng: np.random.Generator | None = None
         with np.load(self.shard_paths[0]) as data:
             self.planes = int(data["planes"])
             self.board_size = int(data["board_size"])
             self.has_search_value = "y_search_value" in data.files
+        self.has_soft_policy = any(_has_array(p, "pi_idx") for p in self.shard_paths)
 
     def _value_targets(self, data: dict[str, np.ndarray], local: Any) -> np.ndarray:
         """The value targets (float32, NaN = masked) for rows `local` of a shard."""
@@ -300,11 +334,35 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
                 "y_policy": data["y_policy"],
                 "y_value": data["y_value"],
             }
-            for key in ("y_search_value", "komi", "selfplay"):
+            for key in (
+                "y_search_value",
+                "komi",
+                "selfplay",
+                "pi_idx",
+                "pi_prob",
+                "full_search",
+            ):
                 if key in data.files:
                     arrays[key] = data[key]
         self._cache[shard_id] = arrays
         return arrays
+
+    def _policy_targets(self, data: dict[str, np.ndarray], local: Any) -> np.ndarray:
+        """Dense policy targets (float32, ``(len(local), 362)``) for rows `local`."""
+        y_policy = np.asarray(data["y_policy"][local], dtype=np.int64)
+        n = len(y_policy)
+        target = np.zeros((n, NUM_POLICY_OUTPUTS), dtype=np.float32)
+        if "pi_idx" in data:
+            idx = np.asarray(data["pi_idx"][local], dtype=np.int64)
+            prob = np.asarray(data["pi_prob"][local], dtype=np.float32)
+            rows, slots = np.nonzero(idx >= 0)
+            target[rows, idx[rows, slots]] = prob[rows, slots]
+        else:
+            target[np.arange(n), y_policy] = 1.0
+        if self.policy_full_search_only and "full_search" in data:
+            fast = np.asarray(data["full_search"][local]) == 0
+            target[fast] = 0.0
+        return target
 
     def _generator(self) -> np.random.Generator:
         # Created lazily so each DataLoader worker seeds its own stream
@@ -320,6 +378,9 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
 
+        if self.soft_policy:
+            x, policy, value = self.__getitems__([index])
+            return x[0], policy[0], value[0]
         shard_id, local_idx = self.locate(index)
         data = self._get_shard(shard_id)
         size = self.board_size
@@ -358,6 +419,11 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         size = self.board_size
         packed = None
         y_policy = np.empty(n, dtype=np.int64)
+        soft = (
+            np.empty((n, NUM_POLICY_OUTPUTS), dtype=np.float32)
+            if self.soft_policy
+            else None
+        )
         y_value = np.empty(n, dtype=np.float32)
         located = [self.locate(i) for i in indices]
         for shard_id in dict.fromkeys(s for s, _ in located):
@@ -369,6 +435,8 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
                 packed = np.empty((n, rows.shape[1]), dtype=np.uint8)
             packed[positions] = rows
             y_policy[positions] = data["y_policy"][local]
+            if soft is not None:
+                soft[positions] = self._policy_targets(data, local)
             y_value[positions] = self._value_targets(data, local)
 
         assert packed is not None  # noqa: S101 - indices is non-empty
@@ -380,11 +448,22 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
                 mask = symmetries == symmetry
                 x[mask] = apply_symmetry(x[mask], int(symmetry))
             y_policy = POLICY_PERMUTATIONS[symmetries, y_policy]
+            if soft is not None:
+                # Move i of row r lands at POLICY_PERMUTATIONS[symmetry_r][i].
+                moved = np.empty_like(soft)
+                moved[np.arange(n)[:, None], POLICY_PERMUTATIONS[symmetries]] = soft
+                soft = moved
         return (
             torch.from_numpy(x.astype(np.float32)),
-            torch.from_numpy(y_policy),
+            torch.from_numpy(soft if soft is not None else y_policy),
             torch.from_numpy(y_value),
         )
+
+
+def _has_array(path: Path, key: str) -> bool:
+    """Whether the `.npz` shard at `path` stores array `key` (no decompression)."""
+    with zipfile.ZipFile(path) as zf:
+        return f"{key}.npy" in zf.namelist()
 
 
 def identity_collate(batch: Any) -> Any:
