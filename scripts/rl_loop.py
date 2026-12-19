@@ -141,6 +141,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     train.add_argument("--epochs", type=int, default=2)
     train.add_argument("--lr", type=float, default=2e-4)
     train.add_argument(
+        "--value-komi-range",
+        type=float,
+        nargs=2,
+        default=(0.0, 100.0),
+        metavar=("LOW", "HIGH"),
+        help="komi range of the replay's KataGo games that train the value head "
+        "(default 0 100 = all). The trainer's own default, 7.0 7.5, keeps only "
+        "games KataGo's White wins more often, which taught v3 a White bias",
+    )
+    train.add_argument(
         "--train-args", default="", help="extra arguments for lucidtree.nn.train"
     )
 
@@ -243,6 +253,7 @@ def train_command(
         "--warmup-steps", "200",
         "--epochs", str(args.epochs),
         "--shard-cache", "16",
+        "--value-komi-range", *(f"{komi:g}" for komi in args.value_komi_range),
         "--no-plot",
     ]  # fmt: skip
     return command + shlex.split(args.train_args)
