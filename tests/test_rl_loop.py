@@ -215,6 +215,8 @@ def test_loop_promotes_and_keeps_best(tmp_path: Path, best: Path) -> None:
         "data/processed_v3:0.01",
     ]
     assert train[train.index("--out") + 1] == str(tmp_path / "models" / "gen003.pt")
+    komi = train.index("--value-komi-range")
+    assert train[komi + 1 : komi + 3] == ["0", "100"]
     assert "--sprt" in gate and gate[gate.index("--name-b") + 1] == "gen002"
     assert "gen003.pt" in gate[gate.index("--engine-a") + 1]
 

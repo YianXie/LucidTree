@@ -327,7 +327,9 @@ the logistic Elo model (a draw = half of each), and once it decides no new game 
 `scripts.match --out` also writes `summary.json`, and with `--sprt` the exit code is the verdict (0 H1, 1 H0, 3 undecided).
 `scripts/rl_loop.py` runs one iteration per generation g: `best` plays `data/selfplay/gen<g>`; `models/gen<g+1>.pt` trains
 from `best` (`--init-from`) on the last `--window` (4) generations plus `--replay` (`data/processed_v3:0.01`) with
-`--shard-cache 16`; the gate plays candidate vs `best`, and only an H1 verdict promotes (H0 or undecided keeps `best`, whose
+`--shard-cache 16` and `--value-komi-range 0 100` (the loop's `--value-komi-range`; the trainer's 7.0-7.5 default keeps only kata1
+games that KataGo's White wins more often, which gave v3 a White value bias: -0.14 mean value with Black to move vs +0.02
+actual, and searches then play Black much worse, 25% Black wins in gen001 self-matches vs ~50% on the raw policy); the gate plays candidate vs `best`, and only an H1 verdict promotes (H0 or undecided keeps `best`, whose
 next games still join the window). The resign threshold then follows that generation's no-resign games
 (`next_resign_threshold`: halved above `--max-false-resign` 5%, x1.25 under half of it, clamped to 0.002-0.05, untouched
 under 20 checked games). Each step is a subprocess, skipped when its output is complete (`summary.json` for self-play and the
