@@ -241,6 +241,12 @@ MCTS specifics worth knowing before touching it:
   subtree with identical results. Self-play defaults to 20,000 (`--nn-cache-size`), GTP to 0.
 - Virtual loss, batched leaf evaluation and tree reuse are all deliberately absent: each
   changes which node gets selected, i.e. changes the algorithm.
+- `fpu_reduction` (default `None`) is the one opt-in change to selection, for self-play only:
+  unvisited actions score `Node.fpu_value()` = the node's mean value (its network value
+  before any visit, `Node.nn_value`) minus `fpu_reduction * sqrt(prior mass of visited
+  actions)`, times `value_weight`, instead of 0. With `None` the code path and results are
+  unchanged (checked bit-identical against main with `compute_golden`). GTP, matches and the
+  API never pass it.
 
 `engine/analysis.py::analyze_position` dispatches on the request's `algo` (`"mcts"`, `"nn"`,
 `"minimax"`), and handles `params` such as `seed` and `max_time_ms`. Every algorithm is
@@ -283,6 +289,10 @@ trial games resigned within ~30 moves) with 20% no-resign games to measure false
 `pi_idx`/`pi_prob` (top-32 visit distribution), `full_search` (only those should train the
 policy), `generation`; `y_policy` is the most-visited move and `y_search_value` the root value.
 `selfplay` = 2 for these games, so the trainer's kata1 komi mask (`selfplay` == 1) skips them.
+Every self-play search also passes `fpu_reduction` (`--fpu-reduction`, default 0.4, `off` = the unmodified
+search): with Q = 0 for unvisited moves the side that thinks it is losing prefers moves it never searched,
+so a value head leaning to one colour reinforces itself (gen001 self-play: Black won 15%, median -38.5 points;
+26% with every move at 400 sims).
 Games ending in passes or at the 450-move cap are scored by `--referee` (GnuGo `final_score`),
 else by the naive count (`scored_by` says which, including "naive (referee failed)" with the
 reason in `referee_error`). `RefereeScorer.check()` starts the referee and plays a move before any game, so a
