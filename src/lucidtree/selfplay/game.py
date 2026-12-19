@@ -8,6 +8,13 @@ limit on ko captures). Everything self-play adds happens outside the search:
 
 - **Root noise.** Full searches add Dirichlet noise to the root priors
   (``MCTS.run``'s opt-in ``dirichlet_alpha``/``dirichlet_epsilon``).
+- **First-play urgency.** Every search passes ``MCTS.run``'s opt-in
+  ``fpu_reduction`` (``SelfPlayConfig.fpu_reduction``, None = off): an
+  unvisited move scores the node's value minus a reduction instead of 0. With
+  0, a side that thinks it is losing prefers moves it has never looked at, so
+  the losing colour plays noticeably worse and a value head that leans to one
+  colour reinforces itself (gen001 self-play: Black won 15%, by a median 38
+  points). GTP, matches and the API keep the unmodified search.
 - **Visit sampling.** The first ``sample_moves`` moves are sampled from the root
   visits raised to ``1 / sample_temperature`` (below 1 keeps the variety but
   rarely picks a move the search barely looked at); later moves take the
@@ -59,6 +66,9 @@ class SelfPlayConfig:
     c_puct: float = 1.5
     dirichlet_alpha: float = 0.03
     dirichlet_epsilon: float = 0.25
+    # KataGo's fpuReductionMax 0.2 is on a [0, 1] winrate scale; values here
+    # are in [-1, 1]. None = the studied search (unvisited Q = 0).
+    fpu_reduction: float | None = 0.4
     sample_moves: int = 30
     sample_temperature: float = 0.8
     komi: float = 7.5
@@ -87,6 +97,8 @@ class SelfPlayConfig:
             raise ValueError("simulation counts must be at least 1")
         if self.nn_cache_size < 0:
             raise ValueError("nn_cache_size must be >= 0")
+        if self.fpu_reduction is not None and self.fpu_reduction < 0:
+            raise ValueError("fpu_reduction must be >= 0 (None = off)")
         if not 1 <= self.top_k <= PASS_INDEX + 1:
             raise ValueError(f"top_k must be in 1..{PASS_INDEX + 1}")
 
@@ -230,6 +242,8 @@ def play_game(
             if full
             else {}
         )
+        if config.fpu_reduction is not None:
+            picker.search_kwargs["fpu_reduction"] = config.fpu_reduction
         planes = encode_board_v2(board).numpy().astype(np.uint8)
         choice = picker.pick(board, config.komi, config.rules)
         root = picker.last_root

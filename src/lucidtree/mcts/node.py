@@ -34,6 +34,7 @@ class Node:
         *,
         policy_weight: float = 1.0,
         value_weight: float = 1.0,
+        fpu_reduction: float | None = None,
     ) -> None:
         """
         Initialize a node
@@ -41,11 +42,20 @@ class Node:
         Args:
             board (Board): the current board state
             to_play (Player): the current player to play in this board state
+            fpu_reduction (float | None, optional): opt-in first-play urgency.
+                None (the default) keeps the studied behaviour: an unvisited
+                action's Q is 0. With a value r, it is the node's own mean
+                value minus r * sqrt(prior mass of the visited actions), as in
+                Leela Zero / KataGo. Used by self-play only.
         """
         self.board = board
         self.to_play = to_play
         self.policy_weight = float(policy_weight)
         self.value_weight = float(value_weight)
+        self.fpu_reduction = fpu_reduction
+        # The network's (or terminal) value for to_play, set by expand();
+        # FPU uses it before any child has been visited.
+        self.nn_value = 0.0
 
         self.N = np.zeros([self.total_actions], dtype=np.int32)
         self.W = np.zeros([self.total_actions], dtype=np.float32)
@@ -97,7 +107,9 @@ class Node:
                 result = 0.0  # Draw
 
             # Return value from current player's perspective
-            return result if self.to_play.get_color() == BLACK_COLOR else -result
+            value = result if self.to_play.get_color() == BLACK_COLOR else -result
+            self.nn_value = value
+            return value
 
         legal_moves = self.board.get_legal_moves(self.to_play.get_color())
         for move in legal_moves:
@@ -161,6 +173,7 @@ class Node:
 
         self.P = probs
         self.is_expanded = True
+        self.nn_value = raw_value
         return raw_value
 
     def Q(self, action: int) -> float:
@@ -175,6 +188,8 @@ class Node:
         """
         total_visit_count = self.N[action]
         if total_visit_count == 0:
+            if self.fpu_reduction is not None:
+                return self.fpu_value()
             return 0.0
         total_value_sum = self.W[action]
         return float(self.value_weight * (total_value_sum / total_visit_count))
@@ -202,7 +217,27 @@ class Node:
             where=visited,
         )
         np.multiply(values, self.value_weight, out=values, where=visited)
+        if self.fpu_reduction is not None:
+            # Opt-in only: without it the array above is returned untouched.
+            values[~visited] = self.fpu_value()
         return values
+
+    def fpu_value(self) -> float:
+        """
+        The Q an unvisited action gets under first-play urgency (opt-in).
+
+        The node's mean value for `to_play` (the network's value before any
+        child is visited) minus `fpu_reduction` times the square root of the
+        prior mass already explored, scaled by `value_weight` like every Q.
+        A side that is losing then no longer prefers unexplored moves (Q 0)
+        to the moves it has searched.
+        """
+        if self.fpu_reduction is None:
+            return 0.0
+        visits = int(self.N.sum())
+        parent = float(self.W.sum()) / visits if visits else self.nn_value
+        explored = float(self.P[self.N > 0].sum())
+        return self.value_weight * (parent - self.fpu_reduction * math.sqrt(explored))
 
     def U(self, action: int, c_puct: float = 1.5) -> float:
         """

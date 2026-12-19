@@ -140,7 +140,8 @@ def test_soft_targets_follow_visits_and_mask_fast_searches(generation: Path) -> 
 
 def test_soft_targets_are_augmented_with_the_planes(generation: Path) -> None:
     train = generation / "train"
-    base = PackedPolicyValueDataset(train, soft_policy=True)
+    # Same seed: it also orders the shards, so the rows line up.
+    base = PackedPolicyValueDataset(train, soft_policy=True, seed=3)
     aug = PackedPolicyValueDataset(train, soft_policy=True, augment=True, seed=3)
     indices = list(range(len(base)))
     x, target, _ = base.__getitems__(indices)

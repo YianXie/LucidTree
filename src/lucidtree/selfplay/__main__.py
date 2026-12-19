@@ -21,6 +21,16 @@ from lucidtree.selfplay.game import SelfPlayConfig
 from lucidtree.selfplay.runner import RunConfig, run
 
 
+def _fpu(text: str) -> float | None:
+    """--fpu-reduction: a number >= 0, or "off"/"none" for the unmodified search."""
+    if text.lower() in ("off", "none"):
+        return None
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be >= 0, or 'off'")
+    return value
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     defaults = SelfPlayConfig()
     parser = argparse.ArgumentParser(
@@ -60,6 +70,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--dirichlet-epsilon", type=float, default=defaults.dirichlet_epsilon
+    )
+    parser.add_argument(
+        "--fpu-reduction",
+        type=_fpu,
+        default=defaults.fpu_reduction,
+        metavar="R|off",
+        help="first-play urgency: unvisited moves score the node's value minus R * "
+        "sqrt(explored prior) instead of 0 (default %(default)s; 'off' = the "
+        "unmodified search)",
     )
     parser.add_argument("--sample-moves", type=int, default=defaults.sample_moves)
     parser.add_argument(
@@ -116,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         c_puct=args.c_puct,
         dirichlet_alpha=args.dirichlet_alpha,
         dirichlet_epsilon=args.dirichlet_epsilon,
+        fpu_reduction=args.fpu_reduction,
         sample_moves=args.sample_moves,
         sample_temperature=args.sample_temperature,
         komi=args.komi,

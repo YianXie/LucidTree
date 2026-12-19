@@ -78,6 +78,11 @@ class MCTS:
                 returns exactly what the forward pass would, so the tree is
                 unchanged. The caller bounds its size (between searches).
                 Takes precedence over `use_nn_cache`.
+
+                `fpu_reduction` (default None) turns on first-play urgency
+                (see `Node`): unvisited actions score the node's value minus
+                a reduction instead of 0. Opt-in for self-play; None leaves
+                the search exactly as the golden master pins it.
         """
         num_simulations = kwargs.get("num_simulations", 1000)
         c_puct = kwargs.get("c_puct", 1.5)
@@ -90,6 +95,7 @@ class MCTS:
         use_nn_cache = kwargs.get("use_nn_cache", True)
         snapshot_powers_of_two = kwargs.get("snapshot_powers_of_two", False)
         shared_cache: EvalCache | None = kwargs.get("nn_cache")
+        fpu_reduction: float | None = kwargs.get("fpu_reduction")
 
         if to_play.opponent is None or to_play.opponent.opponent is None:
             raise RuntimeError("Player argument missing `opponent` attribute")
@@ -117,6 +123,7 @@ class MCTS:
             to_play=to_play,
             policy_weight=policy_weight,
             value_weight=value_weight,
+            fpu_reduction=fpu_reduction,
         )
         root.expand(
             self.model,
@@ -170,6 +177,7 @@ class MCTS:
                         to_play=next_player,  # type: ignore
                         policy_weight=policy_weight,
                         value_weight=value_weight,
+                        fpu_reduction=fpu_reduction,
                     )
                     node.children[child_action] = child
 
