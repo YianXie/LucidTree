@@ -323,7 +323,8 @@ stores `init_from` in the checkpoint (kept across `--resume`, which it can't be 
 
 The gate and the loop (plan phases 3-4). `MatchConfig.sprt` (`scripts.match --sprt`, `--sprt-elo0/-elo1/-alpha/-beta`,
 default H0 0 vs H1 +35 Elo at 5%/5%) makes `--games` a maximum: `match.sprt_status` is Wald's test on wins/losses under
-the logistic Elo model (a draw = half of each), and once it decides no new game starts (games under way still count).
+the logistic Elo model (a draw = half of each), and once it decides no new game starts (games under way still count in the score,
+but the first verdict stands even if they pull the LLR back inside the bounds).
 `scripts.match --out` also writes `summary.json`, and with `--sprt` the exit code is the verdict (0 H1, 1 H0, 3 undecided).
 `scripts/rl_loop.py` runs one iteration per generation g: `best` plays `data/selfplay/gen<g>`; `models/gen<g+1>.pt` trains
 from `best` (`--init-from`) on the last `--window` (4) generations plus `--replay` (`data/processed_v3:0.01`) with
