@@ -467,7 +467,11 @@ class SprtConfig:
 
 @dataclass
 class SprtResult:
-    """Where the test stands: `decision` is "H1", "H0" or None (keep playing)."""
+    """
+    Where the test stands: `decision` is "H1", "H0" or None (keep playing). After
+    a match `llr` covers every game, so games that were under way when the test
+    decided can leave it back inside the bounds; `decision` is still the verdict.
+    """
 
     llr: float
     lower: float
@@ -530,7 +534,8 @@ class MatchConfig:
     out_dir: Path | None = None
     timeout: float = 600.0
     # With a test, `games` is the most to play: the match stops handing out
-    # games once the test decides (games already under way still count).
+    # games once the test decides. Games already under way still count in the
+    # score, but the decision stands: they can't undo it.
     sprt: SprtConfig | None = None
 
 
@@ -580,6 +585,7 @@ def run_match(
     results: list[GameResult] = []
     lock = threading.Lock()
     decided = threading.Event()  # the SPRT reached a decision: start no more games
+    verdict: str | None = None  # that first decision, kept whatever finishes later
     sgf_dir = config.out_dir / "sgf" if config.out_dir else None
     log_dir = config.out_dir / "logs" if config.out_dir else None
     for directory in (sgf_dir, log_dir):
@@ -592,6 +598,7 @@ def run_match(
         return GtpClient(command, name=name, timeout=config.timeout, stderr_path=stderr)
 
     def worker(worker_id: int) -> None:
+        nonlocal verdict
         clients: dict[str, GtpClient | None] = {"a": None, "b": None, "ref": None}
 
         def ensure() -> tuple[GtpClient, GtpClient, GtpClient | None]:
@@ -637,8 +644,10 @@ def run_match(
                     if jsonl:
                         with jsonl.open("a") as handle:
                             handle.write(json.dumps(asdict(result)) + "\n")
-                    if config.sprt and _sprt_for(results, config).decision:
-                        decided.set()
+                    if config.sprt and verdict is None:
+                        verdict = _sprt_for(results, config).decision
+                        if verdict is not None:
+                            decided.set()
                     if on_result:
                         on_result(result, _elo_for(results, config.name_a))
         finally:
@@ -656,6 +665,9 @@ def run_match(
         thread.join()
 
     results.sort(key=lambda r: r.index)
+    sprt = _sprt_for(results, config) if config.sprt else None
+    if sprt is not None:
+        sprt.decision = verdict
     digests = [
         hashlib.sha256(" ".join(r.moves).encode()).hexdigest()
         for r in results
@@ -668,7 +680,7 @@ def run_match(
         void_games=sum(1 for r in results if r.reason == "error"),
         duplicate_games=len(digests) - len(set(digests)),
         capped_games=sum(1 for r in results if r.reason == "max_moves"),
-        sprt=_sprt_for(results, config) if config.sprt else None,
+        sprt=sprt,
     )
 
 

@@ -3,11 +3,20 @@
 import json
 import math
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from lucidtree.gtp.match import MatchConfig, SprtConfig, run_match, sprt_status
+from lucidtree.gtp import match
+from lucidtree.gtp.match import (
+    GameResult,
+    MatchConfig,
+    SprtConfig,
+    run_match,
+    sprt_status,
+)
 from scripts import rl_loop
 from scripts.match import main as match_main
 
@@ -45,6 +54,18 @@ def test_sprt_config_validation() -> None:
 RANDOM_ENGINE = f"{sys.executable} -m lucidtree.gtp --algo random --seed {{}}"
 
 
+class FakeClient:
+    """An engine process that never runs."""
+
+    alive = True
+
+    def __init__(self, command: str, name: str, **_: Any) -> None:
+        self.name = name
+
+    def close(self) -> None:
+        pass
+
+
 def test_match_stops_once_the_sprt_decides(tmp_path: Path) -> None:
     # Bounds so loose that the first game decides, whoever wins it.
     config = MatchConfig(
@@ -64,6 +85,38 @@ def test_match_stops_once_the_sprt_decides(tmp_path: Path) -> None:
 
     without = run_match(MatchConfig("a", "b", name_a="a", name_b="b", games=0))
     assert without.sprt is None
+
+
+def test_sprt_verdict_survives_games_under_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two games run at once: A wins one, which decides the test, and then loses
+    # the other, which takes the ratio back inside the bounds.
+    both_started = threading.Barrier(2, timeout=30)
+    win_counted = threading.Event()
+
+    def play_game(index: int, *_: Any, **__: Any) -> GameResult:
+        both_started.wait()
+        if index == 1:
+            assert win_counted.wait(timeout=30)
+        # A is Black in game 0 and White in game 1, so Black winning both is 1-1.
+        names = ("a", "b") if index == 0 else ("b", "a")
+        return GameResult(index, *names, winner="B", reason="score", score="B+1")
+
+    monkeypatch.setattr(match, "play_game", play_game)
+    monkeypatch.setattr(match, "GtpClient", FakeClient)
+    config = MatchConfig(
+        "a",
+        "b",
+        name_a="a",
+        name_b="b",
+        games=10,
+        parallel=2,
+        sprt=SprtConfig(elo0=0, elo1=100, alpha=0.45, beta=0.45),
+    )
+    summary = run_match(config, on_result=lambda *_: win_counted.set())
+    assert [r.winner for r in summary.results] == ["B", "B"]
+    assert summary.sprt is not None
+    assert summary.sprt.lower < summary.sprt.llr < summary.sprt.upper
+    assert summary.sprt.decision == "H1"
 
 
 def test_match_cli_sprt_exit_code_and_summary(tmp_path: Path) -> None:
