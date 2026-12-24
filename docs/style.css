@@ -1,0 +1,552 @@
+@font-face {
+  font-family: "Figtree";
+  src: url("assets/figtree.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+:root {
+  --ground: #f1f5f2;
+  --band: #e2ebe5;
+  --ink: #12271d;
+  --muted: #4b6155;
+  --line: #c3d1c8;
+  --pine: #163527;
+  --leaf: #1f7048;
+  --mint: #8fd9ae;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 1.0625rem/1.6 "Figtree", system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+pre,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+h1,
+h2 {
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.6rem, 5.4vw, 4.25rem);
+  line-height: 1.03;
+}
+
+h2 {
+  font-size: clamp(1.8rem, 3.4vw, 2.6rem);
+  line-height: 1.12;
+}
+
+h3 {
+  font-size: 1.3rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--leaf);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--leaf);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.wrap {
+  width: min(100% - 2.5rem, 70rem);
+  margin-inline: auto;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 1;
+  padding: 0.5rem 1rem;
+  background: var(--ground);
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+/* Header */
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding-block: 1.5rem;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.6rem;
+}
+
+nav a {
+  padding-block: 0.4rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+nav a:hover {
+  text-decoration: underline;
+}
+
+/* Hero */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: clamp(2.5rem, 6vw, 5.5rem);
+  align-items: center;
+  padding-block: clamp(1.5rem, 4vw, 3.5rem) clamp(4rem, 9vw, 7rem);
+}
+
+.hero-text p {
+  max-width: 32rem;
+  margin-top: 1rem;
+  color: var(--muted);
+}
+
+.hero-text .lede {
+  margin-top: 1.6rem;
+  color: var(--ink);
+  font-size: 1.2rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.75rem;
+  margin-top: 2rem;
+}
+
+.button {
+  padding: 0.8rem 1.4rem;
+  border-radius: 8px;
+  background: var(--pine);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: var(--leaf);
+}
+
+.text-link {
+  padding-block: 0.4rem;
+  font-weight: 600;
+}
+
+/* Board demo */
+
+.demo {
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--pine);
+  color: #e8f2ec;
+}
+
+.board {
+  aspect-ratio: 1;
+}
+
+.board svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.grid {
+  stroke: var(--mint);
+  stroke-opacity: 0.32;
+}
+
+.star {
+  fill: var(--mint);
+  fill-opacity: 0.55;
+}
+
+.stone-b {
+  fill: #050c08;
+  stroke: #5d8370;
+  stroke-width: 0.03;
+}
+
+.stone-w {
+  fill: #f7faf7;
+}
+
+.candidate circle {
+  fill: var(--mint);
+  stroke: var(--pine);
+  stroke-width: 0.08;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 700ms cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+.candidate text {
+  fill: #0b2116;
+  font: 700 0.5px "Figtree", system-ui, sans-serif;
+  text-anchor: middle;
+  transition: opacity 250ms;
+}
+
+.demo-panel {
+  padding: 0 clamp(1rem, 3.5vw, 1.75rem);
+}
+
+.toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #0b2116;
+}
+
+.toggle button {
+  min-height: 2.75rem;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #c4d8cc;
+  font: inherit;
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.toggle button:hover {
+  color: #fff;
+}
+
+.toggle button[aria-pressed="true"] {
+  background: var(--mint);
+  color: #0b2116;
+}
+
+.demo :focus-visible {
+  outline-color: #fff;
+}
+
+/* Both texts share one grid cell, so switching never moves the page. */
+.readouts {
+  display: grid;
+  margin-top: 1rem;
+}
+
+.readouts p {
+  grid-area: 1 / 1;
+}
+
+.readouts p[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+
+.demo figcaption {
+  padding: 0.75rem clamp(1rem, 3.5vw, 1.75rem) 1.4rem;
+  color: #a9c4b5;
+  font-size: 0.9rem;
+}
+
+/* Sections */
+
+.section {
+  padding-block: clamp(4rem, 8vw, 6.5rem);
+}
+
+#training {
+  padding-top: 0;
+}
+
+.section-intro {
+  max-width: 42rem;
+}
+
+.section-intro p {
+  margin-top: 1.1rem;
+  font-size: 1.125rem;
+}
+
+.versions {
+  margin-top: 2.75rem;
+  list-style: none;
+}
+
+.versions li {
+  display: grid;
+  grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+  gap: 1.25rem clamp(2rem, 6vw, 5rem);
+  align-items: center;
+  padding-block: 1.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.version-text p {
+  margin-top: 0.35rem;
+  color: var(--muted);
+}
+
+.tag {
+  margin-left: 0.4rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 99px;
+  background: #cfe6d8;
+  color: #124a2e;
+  font-size: 0.85rem;
+  font-weight: 600;
+  vertical-align: 0.12em;
+}
+
+.stones {
+  display: grid;
+  grid-template-columns: repeat(7, 1.9rem);
+  gap: 0.35rem;
+}
+
+.stone {
+  display: inline-block;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid #12271d;
+  border-radius: 50%;
+}
+
+.stone.black {
+  background: #12271d;
+}
+
+.stone.white {
+  border-color: #7d9689;
+  background: #fff;
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.key .stone {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.next {
+  max-width: 42rem;
+  margin-top: 2rem;
+}
+
+/* LucidGo */
+
+.band {
+  padding-block: clamp(4rem, 8vw, 6.5rem);
+  background: var(--band);
+}
+
+.exchange {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  margin-top: 2.75rem;
+}
+
+.exchange figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.exchange figcaption {
+  margin-bottom: 0.6rem;
+  font-weight: 650;
+}
+
+pre {
+  overflow-x: auto;
+  font: 0.9rem/1.6 var(--mono);
+}
+
+.exchange pre {
+  flex: 1;
+  padding: 1.25rem 1.4rem;
+  border-radius: 10px;
+  background: #fbfdfb;
+}
+
+.start {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  align-items: center;
+  margin-top: 3.5rem;
+}
+
+.start p {
+  max-width: 28rem;
+  margin-top: 0.4rem;
+}
+
+.command {
+  position: relative;
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--pine);
+  color: #e8f2ec;
+}
+
+.command pre {
+  padding: 1.25rem 1.4rem;
+}
+
+.command button {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  min-width: 4.75rem;
+  padding: 0.45rem 0.8rem;
+  border: 0;
+  border-radius: 7px;
+  background: var(--mint);
+  color: #0b2116;
+  font: 600 0.9rem/1.3 "Figtree", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.command button:hover {
+  background: #b4e8c9;
+}
+
+.command :focus-visible {
+  outline-color: var(--mint);
+}
+
+/* Downloads */
+
+.downloads {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2rem clamp(1.5rem, 4vw, 3.5rem);
+  margin-top: 2rem;
+  list-style: none;
+}
+
+.downloads a {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.downloads p {
+  margin-top: 0.4rem;
+  color: var(--muted);
+}
+
+footer {
+  padding-block: 1.75rem 2.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+@media (max-width: 52rem) {
+  .hero,
+  .versions li,
+  .exchange,
+  .start,
+  .downloads {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 30rem) {
+  nav {
+    gap: 0 1.15rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .candidate circle,
+  .candidate text {
+    transition: none;
+  }
+}

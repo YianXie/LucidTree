@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LucidTree: an open-source Go engine</title>
+    <meta
+      name="description"
+      content="LucidTree is an open-source Go engine that pairs a neural network with Monte Carlo tree search. See how it is trained and how it works with LucidGo."
+    />
+    <link rel="canonical" href="https://lucidtree.org/" />
+    <meta name="theme-color" content="#f1f5f2" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://lucidtree.org/" />
+    <meta property="og:title" content="LucidTree" />
+    <meta
+      property="og:description"
+      content="An open-source Go engine that pairs a neural network with Monte Carlo tree search."
+    />
+    <meta property="og:image" content="https://lucidtree.org/assets/social-card.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="assets/figtree.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header wrap">
+      <a class="wordmark" href="/">
+        <img src="assets/favicon.svg" alt="" width="28" height="28" />
+        LucidTree
+      </a>
+      <nav aria-label="Main">
+        <a href="#training">Training</a>
+        <a href="#lucidgo">LucidGo</a>
+        <a href="#downloads">Downloads</a>
+        <a href="https://github.com/YianXie/LucidTree">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <div class="hero-text">
+          <h1>A Go engine you can look inside</h1>
+          <p class="lede">
+            LucidTree pairs a neural network with Monte Carlo tree search, in the style of
+            AlphaZero. For any 19×19 position it shows the moves it considered, how much it
+            searched each one, and who it thinks is winning.
+          </p>
+          <p>It is open source and runs on your own computer.</p>
+          <div class="actions">
+            <a class="button" href="https://github.com/YianXie/LucidTree">View on GitHub</a>
+            <a class="text-link" href="https://huggingface.co/YianXie/LucidTree">Get the models</a>
+          </div>
+        </div>
+
+        <figure class="demo">
+          <div class="board" id="board">
+            <noscript>Turn on JavaScript to see an example position.</noscript>
+          </div>
+          <div class="demo-panel">
+            <div class="toggle" role="group" aria-label="What the board shows">
+              <button type="button" data-view="network" aria-pressed="true">Network’s first look</button>
+              <button type="button" data-view="search" aria-pressed="false">After searching</button>
+            </div>
+            <div class="readouts">
+              <p data-readout="network">
+                At a glance, the network favours <strong>D18</strong>. It gives <strong>C17</strong>,
+                the corner invasion, only a 3% chance of being the right move.
+              </p>
+              <p data-readout="search" hidden>
+                After 2,048 simulations, <strong>C17</strong> has 46% of the visits. Black’s
+                expected win rate is 49.6% there, against 45.9% for D18.
+              </p>
+            </div>
+          </div>
+          <figcaption>
+            Real output from the v1 model on a 16-move test position. Black to play.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="section wrap" id="training">
+        <div class="section-intro">
+          <h2>Trained on people, then on KataGo</h2>
+          <p>
+            For each position in a game record, the network learns to predict two things: the move
+            that was played, and who went on to win. The search then uses those predictions to
+            decide which lines are worth reading.
+          </p>
+        </div>
+
+        <ol class="versions">
+          <li>
+            <div class="version-text">
+              <h3>v1</h3>
+              <p>
+                A plain 10-layer convolutional network trained on about 23,000 professional games.
+                It plays about level with GNU Go at level 10.
+              </p>
+            </div>
+            <div class="stones" data-pro="1" data-kata="0"></div>
+          </li>
+          <li>
+            <div class="version-text">
+              <h3>v2</h3>
+              <p>
+                A residual network on the same games, cleaned up, with liberties and recent moves
+                as extra input. Its first guess matches the professional’s move 50.5% of the time.
+              </p>
+            </div>
+            <div class="stones" data-pro="1" data-kata="0"></div>
+          </li>
+          <li>
+            <div class="version-text">
+              <h3>v3 <span class="tag">Default model</span></h3>
+              <p>
+                The v2 network, plus 305,000 of KataGo’s public self-play games. It learned from
+                28.9 million positions in about 41 hours on an Apple-silicon GPU, and beat v2 in 86
+                of 100 games, a gain of about 315 Elo.
+              </p>
+            </div>
+            <div class="stones" data-pro="1" data-kata="13"></div>
+          </li>
+        </ol>
+        <p class="key">
+          Each stone is about 23,000 games.
+          <span><i class="stone black"></i> Professional games</span>
+          <span><i class="stone white"></i> KataGo self-play games</span>
+        </p>
+        <p class="next">
+          The next step is under way: LucidTree playing against itself and learning from its own
+          games. No released model uses self-play yet.
+        </p>
+      </section>
+
+      <section class="band" id="lucidgo">
+        <div class="wrap">
+          <div class="section-intro">
+            <h2>LucidGo is the board. LucidTree does the thinking.</h2>
+            <p>
+              <a href="https://github.com/YianXie/LucidGo">LucidGo</a> is a web app for reviewing
+              Go games. Open an SGF file, step to a move and press Analyze. LucidGo sends the position to
+              LucidTree running on the same computer. The answer comes back as ranked moves, win
+              rates and a heatmap drawn on the board. Here is that exchange, shortened,
+              for the position at the top of this page.
+            </p>
+          </div>
+
+          <div class="exchange">
+            <figure>
+              <figcaption>LucidGo asks</figcaption>
+              <pre tabindex="0" aria-label="Example request"><code>POST /api/analyze/
+
+{
+  "to_play": "B",
+  "moves": [["B", "D4"], ["W", "Q16"], …],
+  "algo": "mcts",
+  "params": {
+    "model": "v1",
+    "num_simulations": 2048
+  }
+}</code></pre>
+            </figure>
+            <figure>
+              <figcaption>LucidTree answers</figcaption>
+              <pre tabindex="0" aria-label="Example response"><code>{
+  "top_moves": [
+    {
+      "move": "C17",
+      "policy": 0.03,
+      "winrate": { "black": 49.6, "white": 50.4 },
+      "visits": 935
+    }, …
+  ]
+}</code></pre>
+            </figure>
+          </div>
+
+          <div class="start">
+            <div>
+              <h3>Run both together</h3>
+              <p>
+                Setup installs LucidGo and LucidTree side by side and downloads the models. You
+                need git, <a href="https://docs.astral.sh/uv/">uv</a> and
+                <a href="https://nodejs.org">Node.js</a> 22.12 or newer.
+              </p>
+            </div>
+            <div class="command">
+              <pre tabindex="0" aria-label="Setup commands"><code id="setup">git clone https://github.com/YianXie/LucidGo
+cd LucidGo
+make setup
+make run-all</code></pre>
+              <button type="button" id="copy" hidden>Copy</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section wrap" id="downloads">
+        <h2>Everything is open</h2>
+        <ul class="downloads">
+          <li>
+            <a href="https://github.com/YianXie/LucidTree">Source code on GitHub</a>
+            <p>The engine, training code, REST API and a GTP engine for apps such as Sabaki.</p>
+          </li>
+          <li>
+            <a href="https://huggingface.co/YianXie/LucidTree">Models on Hugging Face</a>
+            <p>The v1, v2 and v3 checkpoints, about 20 MB each, with a model card.</p>
+          </li>
+          <li>
+            <a href="https://huggingface.co/datasets/YianXie/LucidTree">Datasets on Hugging Face</a>
+            <p>The raw game records, and the processed positions each version was trained on.</p>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <p>
+        LucidTree is released under the
+        <a href="https://github.com/YianXie/LucidTree/blob/main/LICENSE">MIT License</a>. Self-play
+        games come from <a href="https://github.com/lightvector/KataGo">KataGo</a>’s public archive.
+      </p>
+    </footer>
+  </body>
+</html>
