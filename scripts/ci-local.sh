@@ -60,7 +60,9 @@ fi
 
 # Run pip audit (security checks)
 echo "Running pip audit..."
-if uv run pip-audit; then
+# CVE-2026-137940: crash in Pillow's ImageMath, which nothing here uses. No fixed
+# release as of 2026-12-24 (latest is 13.0.0): drop the flag once there is one.
+if uv run pip-audit --ignore-vuln CVE-2026-137940; then
     print_status "pip audit passed"
 else
     print_error "pip audit found issues."
