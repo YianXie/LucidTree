@@ -1,0 +1,39 @@
+name: Deploy landing page
+# Publishes docs/ to https://lucidtree.org. Needs Settings > Pages > Source = "GitHub Actions";
+# the custom domain is set there too (a CNAME file is ignored with this source).
+on:
+    push:
+        branches: [main]
+        paths:
+            - "docs/**"
+            - ".github/workflows/pages.yml"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+    pages: write
+    id-token: write
+
+# Let a running deployment finish; only the newest queued one runs after it.
+concurrency:
+    group: pages
+    cancel-in-progress: false
+
+jobs:
+    deploy:
+        runs-on: ubuntu-latest
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Upload site
+              uses: actions/upload-pages-artifact@v5
+              with:
+                  path: docs
+
+            - name: Deploy to GitHub Pages
+              id: deployment
+              uses: actions/deploy-pages@v5

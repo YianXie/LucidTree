@@ -129,6 +129,8 @@ scripts/          # ci-local.sh, download_checkpoint.py, download_data.py, match
 data/             # Raw SGF files and processed .npz shards (gitignored)
 models/           # Checkpoints v1.pt, v2.pt, v3.pt (gitignored; fetched by download_checkpoint.py)
 figures/          # Training plots
+docs/             # lucidtree.org landing page: plain HTML/CSS/JS, no build step, deployed to GitHub
+                  # Pages by .github/workflows/pages.yml (domain set in repo settings). Update its version list when a new model is published
 logs/             # dataset.log, training.log (gitignored)
 MODEL_VERSIONS.md # what changed in each model version (v1, v2, v3, ...)
 ```

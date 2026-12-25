@@ -10,6 +10,8 @@ make setup       # install dependencies (uv), download the v1/v2/v3 checkpoints
 make runserver   # API at http://localhost:9000/api/
 ```
 
+The [lucidtree.org](https://lucidtree.org) landing page is the static site in [`docs/`](docs), deployed to GitHub Pages by [`pages.yml`](.github/workflows/pages.yml).
+
 ## Contents
 
 - [Data and Model Download](#data-and-model-download)
