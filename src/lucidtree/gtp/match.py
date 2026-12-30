@@ -218,12 +218,14 @@ def load_openings(
     for file in files:
         try:
             game = sgf.Sgf_game.from_bytes(file.read_bytes())
+            # None for HA[0], which KataGo writes in even games.
+            handicap = game.get_handicap()
         except ValueError, OSError:
             continue
         root = game.get_root()
         if game.get_size() != board_size or root.has_property("AB"):
             continue
-        if root.has_property("AW") or root.has_property("HA"):
+        if root.has_property("AW") or handicap is not None:
             continue
         moves: list[ColoredMove] = []
         for node in game.get_main_sequence():

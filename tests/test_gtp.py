@@ -240,6 +240,13 @@ def test_load_openings_skips_unusable_games(tmp_path: Path) -> None:
     ]
 
 
+def test_load_openings_accepts_zero_handicap(tmp_path: Path) -> None:
+    # KataGo's self-play games say HA[0]
+    (tmp_path / "even.sgf").write_text("(;GM[1]SZ[19]HA[0];B[dd];W[pp])")
+    (tmp_path / "bad.sgf").write_text("(;GM[1]SZ[19]HA[1];B[dd];W[pp])")
+    assert len(load_openings([tmp_path], 2)) == 1
+
+
 def test_play_game_resign_and_opening() -> None:
     black = InProcessClient(GtpEngine(FixedPicker([(2, 2)])), "a")
     white = InProcessClient(GtpEngine(FixedPicker([None])), "b")
