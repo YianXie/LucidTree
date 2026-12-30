@@ -5,6 +5,11 @@ BOARD_SIZE = 19
 The default board size
 """
 
+SUPPORTED_BOARD_SIZES = (9, 19)
+"""
+The board sizes a request may ask for (only KataGo plays anything but 19)
+"""
+
 EMPTY_COLOR = 0
 """
 The color of the empty space
