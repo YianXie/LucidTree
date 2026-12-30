@@ -274,6 +274,17 @@ def test_loop_promotes_and_keeps_best(tmp_path: Path, best: Path) -> None:
     assert "gen003.pt" in gate[gate.index("--engine-a") + 1]
 
 
+def test_loop_seeds_each_generation_differently(tmp_path: Path, best: Path) -> None:
+    # No candidate passes, so the same network plays every generation: only the
+    # seed keeps the games from being the same ones again.
+    steps = FakeSteps(["H0"] * 3)
+    start = ["--best", str(best), "--generation", "1", "--iterations", "3"]
+    assert rl_loop.main(loop_args(tmp_path, *start), run=steps) == 0
+    selfplay = [c for c in steps.calls if c[2] == "lucidtree.selfplay"]
+    assert {c[c.index("--model") + 1] for c in selfplay} == {str(best)}
+    assert [c[c.index("--seed") + 1] for c in selfplay] == ["1", "2", "3"]
+
+
 def test_loop_window_limits_training_generations(tmp_path: Path, best: Path) -> None:
     steps = FakeSteps(["H0"] * 3)
     start = ["--best", str(best), "--generation", "1", "--iterations", "3"]

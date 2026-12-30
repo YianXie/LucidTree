@@ -328,7 +328,7 @@ default H0 0 vs H1 +35 Elo at 5%/5%) makes `--games` a maximum: `match.sprt_stat
 the logistic Elo model (a draw = half of each), and once it decides no new game starts (games under way still count in the score,
 but the first verdict stands even if they pull the LLR back inside the bounds).
 `scripts.match --out` also writes `summary.json`, and with `--sprt` the exit code is the verdict (0 H1, 1 H0, 3 undecided).
-`scripts/rl_loop.py` runs one iteration per generation g: `best` plays `data/selfplay/gen<g>`; `models/gen<g+1>.pt` trains
+`scripts/rl_loop.py` runs one iteration per generation g: `best` plays `data/selfplay/gen<g>` with `--seed g` (a fixed seed replays the same games while `best` and the resign threshold are unchanged); `models/gen<g+1>.pt` trains
 from `best` (`--init-from`) on the last `--window` (4) generations plus `--replay` (`data/processed_v3:0.01`) with
 `--shard-cache 16` and `--value-komi-range 0 100` (the loop's `--value-komi-range`; the trainer's 7.0-7.5 default keeps only kata1
 games that KataGo's White wins more often, which gave v3 a White value bias: -0.14 mean value with Black to move vs +0.02

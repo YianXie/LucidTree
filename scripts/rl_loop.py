@@ -10,7 +10,8 @@ The RL loop (plan phase 4): self-play -> train -> gate -> promote, repeated.
 
 One iteration at generation g, with `best` the strongest network so far:
 
-1. Self-play: `best` plays --games games into data/selfplay/gen<g>.
+1. Self-play: `best` plays --games games into data/selfplay/gen<g>, seeded with
+   g so that a network which stays `best` plays new games every generation.
 2. Train: a candidate models/gen<g+1>.pt starts from `best` and trains on the
    last --window generations plus the --replay shards (a slice of the v3 data).
 3. Gate: the candidate plays `best` under an SPRT (scripts.match --sprt). It is
@@ -216,6 +217,9 @@ def selfplay_command(
         sys.executable, "-m", "lucidtree.selfplay",
         "--model", state.best,
         "--generation", str(state.generation),
+        # After a failed gate the same network plays again; with the same seed it
+        # would play the same games again.
+        "--seed", str(state.generation),
         "--games", str(args.games),
         "--workers", str(args.workers),
         "--out", str(out),
