@@ -40,7 +40,7 @@ uv run python -m api.manage migrate
 # (models/ is gitignored; default v1, `--model v2`/`v3`/`all` for the others, `--skip-existing` keeps files
 # already there; the API serves v3 by default). Validates the file and exits non-zero on a bad download.
 uv run python -m scripts.download_checkpoint
-make setup    # uv sync --dev + download v1/v2/v3 (skipping existing) + migrate; `make models` = downloads only
+make setup    # uv sync --dev + download v1/v2/v3/v3-9x9 (skipping existing) + migrate; `make models` = downloads only
 # Training data from huggingface.co/datasets/YianXie/LucidTree into data/ (skips what is there):
 # raw (default) = pro -> data/raw/sgf + kata1 -> data/raw/kata1/sgf; pro, kata1; v1/v2/v3 = shards; all
 make data DATA=raw    # = uv run python -m scripts.download_data --data raw
@@ -351,8 +351,8 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
   a finished game (two passes) is a 400, and `params.model` must be a bare checkpoint name
-  (`models/<name>.pt`, default `v3` = `agent.DEFAULT_MODEL_NAME`; a name that is not on the server is a 400).
-- `GET /api/models/` — `{"models": ["v1", "v2", "v3"], "default": "v3", "katago": {"available": true, "network": "..."}}`:
+  (`models/<name>.pt`, default `v3` = `agent.DEFAULT_MODEL_NAME`, `v3-9x9` on 9×9 = `agent.DEFAULT_MODEL_NAMES`; a name that is not on the server is a 400).
+- `GET /api/models/` — `{"models": ["v1", "v2", "v3", "v3-9x9"], "default": "v3", "defaults": {"19": "v3", "9": "v3-9x9"}, "board_sizes": {"v3": 19, "v3-9x9": 9, ...}, "katago": {"available": true, "network": "..."}}`:
   the `models/*.pt` checkpoints on this server, i.e. what `params.model` accepts, plus whether KataGo can run
   (`{"available": false, "reason": ...}` otherwise). LucidGo's engine picker reads it.
 

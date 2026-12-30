@@ -1,9 +1,11 @@
 # fmt: off
 
+import logging
 import re
 import threading
 import time
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ from lucidtree.nn.model import PolicyValueModel, build_model
 
 # fmt: on
 
+logger = logging.getLogger(__name__)
+
 root = get_project_root()
 
 # A checkpoint *name* (as opposed to a Path) is a bare file stem under models/.
@@ -29,6 +33,9 @@ MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
 
 # The checkpoint used when a request (or load_model) names no model.
 DEFAULT_MODEL_NAME = "v3"
+
+# The same, per board size: each network's winrates only hold on its own size.
+DEFAULT_MODEL_NAMES = {BOARD_SIZE: DEFAULT_MODEL_NAME, 9: "v3-9x9"}
 
 
 def model_path_for_name(name: str) -> Path:
@@ -69,6 +76,35 @@ def available_model_names() -> list[str]:
         for path in models_dir.glob("*.pt")
         if path.is_file() and MODEL_NAME_PATTERN.fullmatch(path.stem)
     )
+
+
+def model_board_sizes() -> dict[str, int]:
+    """
+    The board size each available checkpoint was trained on
+
+    Returns:
+        dict[str, int]: e.g. {"v3": 19, "v3-9x9": 9}. Unreadable checkpoints
+            are left out.
+    """
+    sizes: dict[str, int] = {}
+    for name in available_model_names():
+        path = model_path_for_name(name)
+        try:
+            stat = path.stat()
+            sizes[name] = _checkpoint_board_size(path, stat.st_mtime_ns, stat.st_size)
+        except Exception as e:
+            logger.warning("Could not read checkpoint %s: %s", path.name, e)
+    return sizes
+
+
+@lru_cache(maxsize=64)
+def _checkpoint_board_size(path: Path, mtime_ns: int, size: int) -> int:
+    """
+    A checkpoint's `board_size` (absent means 19), cached until the file
+    changes. The weights are memory-mapped, not read.
+    """
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    return int(checkpoint.get("board_size", BOARD_SIZE))
 
 
 # Loaded checkpoints, keyed by (resolved path, mtime_ns, size, device). The key

@@ -6,7 +6,7 @@ There is no hosted version: LucidTree runs on your own machine. To use it throug
 
 ```bash
 git clone https://github.com/YianXie/LucidTree && cd LucidTree
-make setup       # install dependencies (uv), download the v1/v2/v3 checkpoints
+make setup       # install dependencies (uv), download the v1/v2/v3/v3-9x9 checkpoints
 make runserver   # API at http://localhost:9000/api/
 ```
 
@@ -25,7 +25,7 @@ The [lucidtree.org](https://lucidtree.org) landing page is the static site in [`
 ## Data and Model Download
 
 - Raw SGFs and processed shards: [YianXie/LucidTree](https://huggingface.co/datasets/YianXie/LucidTree) on Hugging Face
-- `.pt` checkpoints (v1, v2, v3) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
+- `.pt` checkpoints (v1, v2, v3, v3-9x9) and model card: [YianXie/LucidTree](https://huggingface.co/YianXie/LucidTree) on Hugging Face
 
 A checkpoint can also be fetched from the command line. It lands in `models/<name>.pt` and is checked before it replaces anything:
 
@@ -33,6 +33,7 @@ A checkpoint can also be fetched from the command line. It lands in `models/<nam
 uv run python -m scripts.download_checkpoint               # models/v1.pt, needed by the golden-master tests
 uv run python -m scripts.download_checkpoint --model v2    # models/v2.pt
 uv run python -m scripts.download_checkpoint --model v3    # models/v3.pt
+uv run python -m scripts.download_checkpoint --model v3-9x9    # models/v3-9x9.pt, for 9×9 boards
 uv run python -m scripts.download_checkpoint --model all --skip-existing   # whichever are missing (= make models)
 ```
 
@@ -65,7 +66,7 @@ make data DATA=all   # everything
 ```bash
 git clone https://github.com/YianXie/LucidTree
 cd LucidTree
-make setup        # uv sync --dev, download models/v1.pt, v2.pt, v3.pt, migrate
+make setup        # uv sync --dev, download models/v1.pt, v2.pt, v3.pt, v3-9x9.pt, migrate
 ```
 
 No `.env` is needed for local use. `models/v3.pt` is the API's default model, and `models/v1.pt` is needed by some tests.
@@ -93,7 +94,7 @@ All are optional. The API reads them from the environment or from a `.env` file 
 
 ```bash
 make runserver     # API at http://localhost:9000/api/
-make models        # download any missing checkpoints (v1, v2, v3)
+make models        # download any missing checkpoints (v1, v2, v3, v3-9x9)
 make data          # download the training data (DATA=raw|pro|kata1|v1|v2|v3|all)
 make test          # pytest
 make format        # ruff import sort + ruff format
@@ -133,13 +134,13 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 | Method | Path            | Purpose                                                           |
 | ------ | --------------- | ----------------------------------------------------------------- |
 | GET    | `/api/health/`  | Health check; 503 when the checkpoint is missing or doesn't load  |
-| GET    | `/api/models/`  | Checkpoints on the server (the values `params.model` accepts), and whether KataGo is available |
+| GET    | `/api/models/`  | Checkpoints on the server (the values `params.model` accepts), the board size each was trained on, the default per size, and whether KataGo is available |
 | POST   | `/api/analyze/` | Top moves, winrates and policy for a position                     |
 | POST   | `/api/winrate/` | Winrate after every move of a game                                |
 
 Notes on `/analyze/`:
 
-- `board_size` is 19 (default) or 9, on `/analyze/` and `/winrate/`. On 9×9, `params.model` can be `"katago"` or a LucidTree network with the v2 architecture (v2, v3 or a 9×9 fine-tune). A network trained only on 19×19 gives usable moves there but wrong winrates, so `/winrate/` answers it with a 400. v1 and minimax are 19×19 only.
+- `board_size` is 19 (default) or 9, on `/analyze/` and `/winrate/`. On 9×9, `params.model` defaults to `v3-9x9`, whose winrates assume komi 6.5 and Chinese rules. It can also be `"katago"` or another LucidTree network with the v2 architecture. A network trained only on 19×19 gives usable moves there but wrong winrates, so `/winrate/` answers it with a 400. v1 and minimax are 19×19 only.
 - `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
@@ -311,7 +312,7 @@ uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt --data da
     --value-komi-range 5.5 6.5 --lr 2e-4 --warmup-steps 200 --epochs 10 --amp off
 ```
 
-Measure it with `scripts.match --board-size 9 --komi 6.5`.
+**The v3-9x9 run.** 10 epochs took 17 minutes on a MacBook Pro. Over 200 games (200 simulations each, komi 6.5, 6-move openings from KataGo games, GnuGo referee) it won 148 and lost 52 against v3: **+182 Elo (95% CI +130 to +242)**. Black won 96 of the 200. See [MODEL_VERSIONS.md](MODEL_VERSIONS.md).
 
 **The v3 run.** 5 epochs on the 28.9M training positions (pro + kata1; about 145M positions seen, batch 256, ~41 h on an Apple-silicon GPU) reached 46.5% top-1 and 79.2% top-5 move accuracy on the test set (test loss 2.527). Validation loss was still falling at the end (2.524, down from 2.543 after epoch 4), unlike v2's, which levelled off. The validation and test sets mix pro and kata1 positions, so these accuracies are not comparable with v2's pro-only numbers.
 

@@ -18,7 +18,13 @@ from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 from lucidtree.katago import KATAGO_MODEL_NAME, katago_status
 from lucidtree.katago.analysis import analyze_with_katago, winrate_with_katago
-from lucidtree.nn.agent import DEFAULT_MODEL_NAME, available_model_names, load_model
+from lucidtree.nn.agent import (
+    DEFAULT_MODEL_NAME,
+    DEFAULT_MODEL_NAMES,
+    available_model_names,
+    load_model,
+    model_board_sizes,
+)
 
 # fmt: on
 
@@ -130,7 +136,7 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
     else:
         device = torch.device(device)
 
-    model_name, model = load_requested_model(params, device)
+    model_name, model = load_requested_model(params, device, board_size)
     require_board_size(model_name, model, board_size, trained=True)
 
     return {
@@ -156,14 +162,26 @@ def list_models() -> dict[str, Any]:
 
     Returns:
         dict[str, Any]: {"models": [...names], "default": "v3",
+            "defaults": {"19": "v3", "9": "v3-9x9"},
+            "board_sizes": {name: 9 or 19},
             "katago": {"available": bool, "network" or "reason": str}}.
+            "defaults" is the model used for a board size when a request names
+            none, listed only for the checkpoints that are here; "board_sizes"
+            is the size each checkpoint was trained on.
             "katago" is the params.model value that selects KataGo; it is
             listed separately because it is an external engine, not a
             checkpoint, and may be missing.
     """
+    models = [n for n in available_model_names() if n != KATAGO_MODEL_NAME]
     return {
-        "models": [n for n in available_model_names() if n != KATAGO_MODEL_NAME],
+        "models": models,
         "default": DEFAULT_MODEL_NAME,
+        "defaults": {
+            str(size): name
+            for size, name in DEFAULT_MODEL_NAMES.items()
+            if name in models
+        },
+        "board_sizes": model_board_sizes(),
         "katago": katago_status(),
     }
 

@@ -4,7 +4,7 @@ Download a pretrained checkpoint from Hugging Face into models/<name>.pt.
 The checkpoints live in the model repo https://huggingface.co/YianXie/LucidTree.
 By default this fetches v1 (the golden-master tests need it); `--model v2` or
 `--model v3` fetches another version, and `--model all` fetches every one.
-The API serves v3 by default.
+The API serves v3 by default, and v3-9x9 on 9x9 boards.
 
 The file is fetched to a temporary path, checked, and only then moved into
 place, so a failed or bogus download (for example an HTML error page) never
@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 HF_REPO = "YianXie/LucidTree"
-MODEL_NAMES = ("v1", "v2", "v3")
+MODEL_NAMES = ("v1", "v2", "v3", "v3-9x9")
 DEFAULT_MODEL = "v1"
 
 

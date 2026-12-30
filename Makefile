@@ -4,7 +4,7 @@
 help:
 	@echo "Available commands:"
 	@echo "  setup        - Install dependencies and download the models (run once)"
-	@echo "  models       - Download every checkpoint (v1, v2, v3)"
+	@echo "  models       - Download every checkpoint (v1, v2, v3, v3-9x9)"
 	@echo "  data         - Download the training data (DATA=raw|pro|kata1|v1|v2|v3|all, default raw)"
 	@echo "  install      - Install all dependencies"
 	@echo "  test         - Run all tests"
@@ -18,7 +18,7 @@ help:
 setup: install models
 	uv run python -m api.manage migrate --no-input
 
-# Download every checkpoint (v1, v2, v3) that is not in models/ yet
+# Download every checkpoint (v1, v2, v3, v3-9x9) that is not in models/ yet
 models:
 	uv run python -m scripts.download_checkpoint --model all --skip-existing
 
