@@ -7,7 +7,7 @@ import torch
 from django.conf import settings
 
 from api.common.utils import build_board_from_request, parse_move, parse_player
-from lucidtree.constants import BLACK_COLOR
+from lucidtree.constants import BLACK_COLOR, BOARD_SIZE
 from lucidtree.engine.analysis import analyze_position, load_requested_model
 from lucidtree.engine.winrate import generate_winrate
 from lucidtree.go.exceptions import BadRequestError
@@ -19,6 +19,23 @@ from lucidtree.nn.agent import DEFAULT_MODEL_NAME, available_model_names, load_m
 # fmt: on
 
 logger = logging.getLogger(__name__)
+
+
+def _require_19x19(board_size: int) -> None:
+    """
+    Reject other board sizes for LucidTree's own algorithms
+
+    The checkpoints are trained on 19x19 only.
+
+    Raises:
+        BadRequestError: if the board is not 19x19
+    """
+    if board_size != BOARD_SIZE:
+        raise BadRequestError(
+            f"LucidTree's own engines only support {BOARD_SIZE}x{BOARD_SIZE} boards. "
+            f"Set params.model to '{KATAGO_MODEL_NAME}' for a "
+            f"{board_size}x{board_size} board."
+        )
 
 
 def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
@@ -33,6 +50,7 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
     """
     algo = validated_data["algo"]
     komi = validated_data["komi"]
+    board_size = validated_data.get("board_size", BOARD_SIZE)
     moves = validated_data["moves"]
     rules = validated_data["rules"]
     to_play_text = validated_data["to_play"]
@@ -45,11 +63,17 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
     opponent.opponent = to_play
     if to_play.get_color() == BLACK_COLOR:
         board = build_board_from_request(
-            moves=moves, black_player=to_play, white_player=opponent
+            moves=moves,
+            black_player=to_play,
+            white_player=opponent,
+            board_size=board_size,
         )
     else:
         board = build_board_from_request(
-            moves=moves, black_player=opponent, white_player=to_play
+            moves=moves,
+            black_player=opponent,
+            white_player=to_play,
+            board_size=board_size,
         )
 
     if params.get("model") == KATAGO_MODEL_NAME:
@@ -67,9 +91,11 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
             rules=rules,
             params=params,
             output=output,
+            board_size=board_size,
             time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
         )
 
+    _require_19x19(board_size)
     return analyze_position(
         algo=algo,
         board=board,
@@ -93,6 +119,7 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
         dict[str, Any]: the winrate
     """
     moves = validated_data.get("moves", [])
+    board_size = validated_data.get("board_size", BOARD_SIZE)
     params = validated_data.get("params", {})
 
     if params.get("model") == KATAGO_MODEL_NAME:
@@ -102,10 +129,12 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
                 params,
                 komi=params.get("komi", 6.5),
                 rules=params.get("rules", "japanese"),
+                board_size=board_size,
                 time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
             )
         }
 
+    _require_19x19(board_size)
     device = params.get("device", None)
     temperature = params.get("temperature", 0.0)
 

@@ -4,6 +4,7 @@ import torch
 from django.conf import settings
 from rest_framework import serializers
 
+from lucidtree.constants import BOARD_SIZE, SUPPORTED_BOARD_SIZES
 from lucidtree.nn.agent import MODEL_NAME_PATTERN
 
 ALGO_CHOICES = ("minimax", "nn", "mcts")
@@ -27,6 +28,9 @@ class AnalyzeRequestSerializer(serializers.Serializer):
         choices=RULE_CHOICES, required=False, default="japanese"
     )
     komi = serializers.FloatField(required=False, default=6.5)
+    board_size = serializers.ChoiceField(
+        choices=SUPPORTED_BOARD_SIZES, required=False, default=BOARD_SIZE
+    )
     to_play = serializers.ChoiceField(choices=PLAYER_CHOICES, required=True)
 
     # Accept moves as list of [color, point]
@@ -172,6 +176,9 @@ class WinrateRequestSerializer(serializers.Serializer):
             max_length=2,
         ),
         required=True,
+    )
+    board_size = serializers.ChoiceField(
+        choices=SUPPORTED_BOARD_SIZES, required=False, default=BOARD_SIZE
     )
     params = serializers.DictField(required=False)
 

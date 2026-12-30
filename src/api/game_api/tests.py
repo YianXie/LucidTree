@@ -135,6 +135,14 @@ class TestParseMove:
         with pytest.raises(BadRequestError):
             parse_move("I1")
 
+    def test_corner_of_a_9x9_board(self) -> None:
+        assert parse_move("J9", board_size=9) == (8, 8)
+
+    @pytest.mark.parametrize("point", ["K1", "A10", "Q16"])
+    def test_point_off_a_9x9_board_raises(self, point: str) -> None:
+        with pytest.raises(BadRequestError, match="out of bounds for a 9x9 board"):
+            parse_move(point, board_size=9)
+
 
 # ---------------------------------------------------------------------------
 # Analyze service integration tests (algorithm mocked)
@@ -174,6 +182,89 @@ class TestAnalyzeService:
     def test_invalid_move_raises_bad_request(self) -> None:
         with pytest.raises(BadRequestError):
             analyze(_valid_payload(moves=[["B", "Z99"]]))
+
+
+# ---------------------------------------------------------------------------
+# Board size
+# ---------------------------------------------------------------------------
+
+
+class TestBoardSizeField:
+    @pytest.mark.parametrize(
+        "serializer_class", [AnalyzeRequestSerializer, WinrateRequestSerializer]
+    )
+    @pytest.mark.parametrize(("sent", "expected"), [({}, 19), ({"board_size": 9}, 9)])
+    def test_defaults_to_19(
+        self, serializer_class: Any, sent: dict[str, Any], expected: int
+    ) -> None:
+        s = serializer_class(data=_valid_payload(**sent))
+        assert s.is_valid(), s.errors
+        assert s.validated_data["board_size"] == expected
+
+    @pytest.mark.parametrize(
+        "serializer_class", [AnalyzeRequestSerializer, WinrateRequestSerializer]
+    )
+    @pytest.mark.parametrize("size", [0, 8, 10, 25, "big", None])
+    def test_unsupported_size_rejected(self, serializer_class: Any, size: Any) -> None:
+        s = serializer_class(data=_valid_payload(board_size=size))
+        assert not s.is_valid()
+        assert "board_size" in s.errors
+
+
+@pytest.mark.django_db
+class TestNineByNine:
+    KATAGO = {"model": "katago"}
+    # Black takes White's corner stone on J9: it only has H9 and J8 as
+    # liberties on a 9x9 board, but K9 and J10 too on a 19x19 one.
+    CORNER_CAPTURE = [
+        ["B", "H9"],
+        ["W", "J9"],
+        ["B", "J8"],
+        ["W", "C3"],
+        ["B", "J9"],
+    ]
+
+    @staticmethod
+    def _post(path: str, **overrides: Any) -> Any:
+        return APIClient().post(
+            f"/api/{path}/", _valid_payload(board_size=9, **overrides), format="json"
+        )
+
+    @patch(
+        "api.game_api.services.analyze_with_katago",
+        return_value={"top_moves": [], "algorithm": "mcts", "stats": {}},
+    )
+    def test_captures_at_the_9x9_edge(self, mock_analyze: Any) -> None:
+        response = self._post(
+            "analyze", moves=self.CORNER_CAPTURE, to_play="W", params=self.KATAGO
+        )
+        assert response.status_code == 200, response.data
+        assert mock_analyze.call_args.kwargs["board_size"] == 9
+
+    @patch("api.game_api.services.analyze_with_katago")
+    def test_point_off_the_board_is_a_400(self, mock_analyze: Any) -> None:
+        response = self._post("analyze", moves=[["B", "Q16"]], params=self.KATAGO)
+        assert response.status_code == 400
+        assert "9x9" in response.data["detail"]
+        mock_analyze.assert_not_called()
+
+    @patch("api.game_api.services.winrate_with_katago", return_value=[])
+    def test_winrate_passes_the_size_to_katago(self, mock_winrate: Any) -> None:
+        response = self._post("winrate", moves=[["B", "J9"]], params=self.KATAGO)
+        assert response.status_code == 200
+        assert mock_winrate.call_args.kwargs["board_size"] == 9
+
+    @pytest.mark.parametrize("path", ["analyze", "winrate"])
+    @pytest.mark.parametrize("params", [{}, {"model": "v3"}])
+    @patch("lucidtree.engine.analysis.load_model")
+    def test_own_models_are_a_400_that_points_to_katago(
+        self, mock_load: Any, path: str, params: dict[str, Any]
+    ) -> None:
+        response = self._post(path, moves=[["B", "E5"]], params=params)
+        assert response.status_code == 400
+        assert "19x19" in response.data["detail"]
+        assert "katago" in response.data["detail"]
+        mock_load.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

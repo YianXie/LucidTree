@@ -16,6 +16,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from lucidtree.constants import PASS_INDEX
+from lucidtree.go.coordinates import gtp_to_row_col
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.katago import KataGoUnavailableError, katago_status
 from lucidtree.katago.analysis import (
@@ -87,6 +88,26 @@ class TestIndexConversion:
         values = [float(i) for i in range(362)]
         assert sorted(to_lucidtree_order(values)) == values
 
+    @pytest.mark.parametrize(
+        ("katago", "lucidtree"),
+        [
+            (0, 72),  # A9: KataGo's first point, LucidTree's top row
+            (8, 80),  # J9
+            (40, 40),  # E5, the centre
+            (72, 0),  # A1
+            (81, 81),  # pass
+        ],
+    )
+    def test_9x9(self, katago: int, lucidtree: int) -> None:
+        assert katago_index_to_lucidtree(katago, board_size=9) == lucidtree
+
+    @pytest.mark.parametrize("length", [81, 82])
+    def test_9x9_reorder_swaps_top_and_bottom_rows(self, length: int) -> None:
+        out = to_lucidtree_order([float(i) for i in range(length)], board_size=9)
+        assert out[:9] == [float(i) for i in range(72, 81)]
+        assert out[72:81] == [float(i) for i in range(9)]
+        assert out[81:] == [81.0][: length - 81]
+
 
 class TestBaseQuery:
     def test_empty_board_sets_initial_player(self) -> None:
@@ -102,6 +123,10 @@ class TestBaseQuery:
     def test_side_that_just_moved_gets_a_pass_before_it(self) -> None:
         query = _base_query([("B", "D4")], "B", 6.5, "japanese")
         assert query["moves"] == [["B", "D4"], ["W", "pass"]]
+
+    def test_board_size(self) -> None:
+        query = _base_query([], "B", 7.0, "chinese", board_size=9)
+        assert (query["boardXSize"], query["boardYSize"]) == (9, 9)
 
     @pytest.mark.parametrize("komi", [6.3, 200])
     def test_rejects_komi_katago_cannot_use(self, komi: float) -> None:
@@ -243,6 +268,85 @@ class TestAnalyzeNn:
             [["B", "Q16"]],
             [["B", "pass"]],
         ]
+
+
+class TestNineByNine:
+    @staticmethod
+    def run(algo: str, respond: Any, **params: Any) -> tuple[dict[str, Any], Any]:
+        engine = FakeEngine(respond)
+        result = analyze_with_katago(
+            algo=algo,
+            moves=[("B", "E5")],
+            to_play="W",
+            komi=7.0,
+            rules="chinese",
+            params=params,
+            output={
+                "include_top_moves": 2,
+                "include_policy": True,
+                "include_ownership": True,
+                "include_prediction_graphs": True,
+                "prediction_graph_lengths": 1,
+            },
+            board_size=9,
+            engine=engine,  # type: ignore[arg-type]
+        )
+        return result, engine
+
+    def test_search(self) -> None:
+        policy = [0.0] * 82
+        policy[8] = 0.5  # J9, top right
+        policy[81] = 0.25  # pass
+
+        def respond(query: dict[str, Any]) -> dict[str, Any]:
+            moves = [("J9", 0.5), ("pass", 0.25)]
+            return {
+                "moveInfos": [
+                    {"move": m, "order": i, "visits": 1, "prior": p, "pv": [m, "A1"]}
+                    for i, (m, p) in enumerate(moves)
+                ],
+                "rootInfo": {"visits": 3, "scoreLead": 0.0},
+                "policy": policy,
+                "ownership": [1.0] + [0.0] * 80,
+            }
+
+        # A temperature reads the top moves' policy back out of the reordered
+        # array, so it checks the 9x9 index of both a point and a pass.
+        result, engine = self.run("mcts", respond, temperature=0.5)
+        assert engine.sent[0]["boardXSize"] == 9
+        assert [m["move"] for m in result["top_moves"]] == ["J9", "PASS"]
+        assert [m["policy"] for m in result["top_moves"]] == pytest.approx([0.8, 0.2])
+        assert len(result["stats"]["policy"]) == 82
+        assert result["stats"]["ownership"].index(1.0) == 72  # A9
+        assert result["stats"]["prediction_graphs"] == [[(0, 0)], [(0, 0)]]
+
+    def test_raw_network(self) -> None:
+        def respond(query: dict[str, Any]) -> dict[str, Any]:
+            assert query["boardXSize"] == 9
+            policy = [0.0] * 82
+            policy[8] = 0.6  # J9
+            policy[81] = 0.3  # pass
+            return {
+                "rootInfo": {"rawWinrate": 0.5, "winrate": 0.5},
+                "policy": policy,
+                "ownership": [0.0] * 81,
+            }
+
+        result, _ = self.run("nn", respond)
+        assert [m["move"] for m in result["top_moves"]] == ["J9", "PASS"]
+        assert result["stats"]["policy"][80] == 0.6
+        assert result["stats"]["policy"][81] == 0.3
+        assert result["stats"]["prediction_graphs"] == [[(8, 8)], [(8, 8)]]
+
+    def test_winrate(self) -> None:
+        engine = FakeEngine(lambda q: {"turnNumber": 1, "rootInfo": {"winrate": 0.4}})
+        winrate_with_katago(
+            [("B", "J9")],
+            {},
+            board_size=9,
+            engine=engine,  # type: ignore[arg-type]
+        )
+        assert engine.sent[0]["boardXSize"] == 9
 
 
 class TestUnsupported:
@@ -452,3 +556,32 @@ class TestRealKataGo:
         result = winrate_with_katago([("B", "Q16"), ("W", "D4"), ("B", "PASS")], {})
         assert len(result) == 3
         assert all(0 <= r["black"] <= 100 for r in result)
+
+    @pytest.mark.parametrize("algo", ["mcts", "nn"])
+    def test_9x9(self, algo: str) -> None:
+        result = analyze_with_katago(
+            algo=algo,
+            moves=[("B", "J9"), ("W", "A1")],
+            to_play="B",
+            komi=7.0,
+            rules="chinese",
+            params={"max_visits": 32},
+            output={
+                "include_top_moves": 5,
+                "include_policy": True,
+                "include_ownership": True,
+            },
+            board_size=9,
+        )
+        stats = result["stats"]
+        assert len(stats["policy"]) == 82
+        assert len(stats["ownership"]) == 81
+        # Occupied points are illegal (-1): J9 is the last point, A1 the first.
+        assert [i for i, p in enumerate(stats["policy"]) if p < 0] == [0, 80]
+        for move in result["top_moves"]:
+            row, col = gtp_to_row_col(move["move"])
+            assert row < 9 and col < 9
+
+    def test_9x9_winrate_rejects_a_point_off_the_board(self) -> None:
+        with pytest.raises(BadRequestError):
+            winrate_with_katago([("B", "Q16")], {}, board_size=9)

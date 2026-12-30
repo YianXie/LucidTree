@@ -139,7 +139,7 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 
 Notes on `/analyze/`:
 
-- Only 19×19 boards are supported; there is no board-size field.
+- `board_size` is 19 (default) or 9, on `/analyze/` and `/winrate/`. 9×9 needs `params.model: "katago"`: LucidTree's own networks are trained on 19×19 only, so any other engine answers a 9×9 request with a 400.
 - `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
@@ -257,8 +257,9 @@ LucidTree can also analyze with [KataGo](https://github.com/lightvector/KataGo),
 
 - `algo: "mcts"` runs KataGo's search: `params.max_visits` (falls back to `num_simulations`, default 500), `params.wide_root_noise`, and `params.max_time_ms`, capped by the request budget.
 - `algo: "nn"` reads KataGo's raw network (one visit per position), ranking moves by policy; per-move winrates and prediction graphs come from extra one-visit evaluations.
+- `board_size: 9` analyzes a 9×9 game, e.g. `{"board_size": 9, "rules": "chinese", "komi": 7, ...}`. `stats.policy` then has 82 values (81 points + pass).
 - `minimax` is a 400. `params.seed` is ignored (KataGo's search is multithreaded). `komi` must be a whole or half number.
-- The response has LucidTree's usual shape, plus `score_lead` (positive = Black ahead) on each top move and in `stats`, `stats.ownership` (361 values from -1 = White to 1 = Black, in LucidTree's index order) when `output.include_ownership` is true, and `stats.network`. Prediction graphs are KataGo's principal variations.
+- The response has LucidTree's usual shape, plus `score_lead` (positive = Black ahead) on each top move and in `stats`, `stats.ownership` (one value per point, 361 on 19×19 and 81 on 9×9, from -1 = White to 1 = Black, in LucidTree's index order `row * board_size + col`, row 0 at the bottom) when `output.include_ownership` is true, and `stats.network`. Prediction graphs are KataGo's principal variations.
 - On `/winrate/`, `params.komi` and `params.rules` set the scoring (default 6.5, japanese), `params.max_visits` (default 1 = raw network) the search, and each entry also has `score_lead`.
 
 Tests: `tests/test_katago.py` (the real-engine tests run when `KATAGO_PATH` and `KATAGO_MODEL` are set; KataGo's small test net `cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz` is enough).

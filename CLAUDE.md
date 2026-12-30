@@ -257,7 +257,7 @@ deterministic by default (no Dirichlet noise, best move taken), so `seed` alone 
 samples `top_moves[0]` from root visits ** (1/T) (MCTS, after the search, so the golden master is
 unaffected) or the policy at T (nn); the other top moves keep their order, prediction graphs stay
 greedy, minimax ignores it. Draws use numpy's global RNG, so `seed` makes them reproducible. All algorithms require a
-19×19 board; anything else raises `BadRequestError`.
+19×19 board; anything else raises `BadRequestError` (9×9 requests go to KataGo, see REST API).
 
 ### Strength measurement (`lucidtree.gtp`)
 
@@ -351,7 +351,8 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
   size and device), so neither this nor the analysis endpoints reload the checkpoint per request.
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
-  `constants.KOMI = 7.5`) and `rules` (`"japanese"`/`"chinese"`).
+  `constants.KOMI = 7.5`), `rules` (`"japanese"`/`"chinese"`) and `board_size` (9 or 19 = `constants.SUPPORTED_BOARD_SIZES`,
+  default 19; also on `/winrate/`). Only KataGo plays 9×9: `services._require_19x19` answers 9×9 for every other model with a 400.
   Response: `top_moves`, `algorithm`, `stats`. `komi`/`rules` only affect
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
@@ -372,11 +373,11 @@ queries by id; non-JSON stdout lines are skipped (some builds print notices ther
 crash/timeout → `KataGoError` (500). `analysis.py` maps `algo` "mcts" → KataGo search (`max_visits`, falling back to
 `num_simulations`; `wide_root_noise`; `maxTime` = min(max_time_ms, request budget)) and "nn" → one-visit raw network
 ranked by policy; minimax is a 400 and seed is ignored. KataGo's policy/ownership are indexed top-down (y = 0 is GTP
-row 19) and are reordered to LucidTree's bottom-up `row * 19 + col`. Values are Black's view because
+row 19) and are reordered to LucidTree's bottom-up `row * board_size + col` (pass = `board_size ** 2`, so 81 on 9×9). Values are Black's view because
 `default_analysis.cfg` sets `reportAnalysisWinratesAs = BLACK`. Extras in the response: `score_lead` (per move and in
 stats), `stats.ownership` (with `output.include_ownership`), `stats.network`. `tests/test_katago.py` uses a fake
 engine; its real-engine tests need `KATAGO_PATH` + `KATAGO_MODEL`.
-- `POST /api/winrate/` — request: `moves`, optional `params` (`device`, `temperature`, `model`).
+- `POST /api/winrate/` — request: `moves`, optional `board_size` and `params` (`device`, `temperature`, `model`).
   Response: `winrate`, a per-move list of `{"black": …, "white": …}` percentages.
 
 There is no hosted deployment: the API runs on the user's own machine, so nothing is rate-limited.

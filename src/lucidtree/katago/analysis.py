@@ -5,17 +5,18 @@ The response has the same shape as LucidTree's own analysis
 (`engine.analysis.analyze_position`), so clients render it the same way, plus
 KataGo extras: `score_lead` per move and for the position, and `ownership`.
 
-Index conventions: LucidTree's policy/ownership index is `row * 19 + col` with
-row 0 at the bottom (GTP row 1); KataGo's is `y * 19 + x` with y = 0 at the
-top (GTP row 19). Winrates, score leads and ownership are reported from
-Black's point of view (see default_analysis.cfg).
+Index conventions, on a board of size n: LucidTree's policy/ownership index is
+`row * n + col` with row 0 at the bottom (GTP row 1); KataGo's is `y * n + x`
+with y = 0 at the top (GTP row n). A pass is n * n in both. Winrates, score
+leads and ownership are reported from Black's point of view (see
+default_analysis.cfg).
 """
 
 import time
 from collections.abc import Callable
 from typing import Any
 
-from lucidtree.constants import BOARD_SIZE, PASS_INDEX
+from lucidtree.constants import BOARD_SIZE
 from lucidtree.go.coordinates import gtp_to_row_col
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.katago.engine import KATAGO_MODEL_NAME, KataGoEngine, get_engine
@@ -28,19 +29,21 @@ KATAGO_RULES = {"japanese": "japanese", "chinese": "chinese"}
 DEFAULT_MAX_VISITS = 500
 
 
-def katago_index_to_lucidtree(index: int) -> int:
+def katago_index_to_lucidtree(index: int, board_size: int = BOARD_SIZE) -> int:
     """KataGo's top-down board index to LucidTree's bottom-up one."""
-    if index == BOARD_SIZE * BOARD_SIZE:
-        return PASS_INDEX
-    y, x = divmod(index, BOARD_SIZE)
-    return (BOARD_SIZE - 1 - y) * BOARD_SIZE + x
+    if index == board_size * board_size:
+        return index  # pass
+    y, x = divmod(index, board_size)
+    return (board_size - 1 - y) * board_size + x
 
 
-def to_lucidtree_order(values: list[float]) -> list[float]:
-    """Reorder a KataGo policy (362) or ownership (361) array."""
+def to_lucidtree_order(
+    values: list[float], board_size: int = BOARD_SIZE
+) -> list[float]:
+    """Reorder a KataGo policy (362 on 19x19) or ownership (361) array."""
     out = [0.0] * len(values)
     for i, value in enumerate(values):
-        out[katago_index_to_lucidtree(i)] = value
+        out[katago_index_to_lucidtree(i, board_size)] = value
     return out
 
 
@@ -77,7 +80,11 @@ def _scale_policy(policy: list[float], temperature: float) -> list[float]:
 
 
 def _base_query(
-    moves: list[tuple[str, str]], to_play: str, komi: float, rules: str
+    moves: list[tuple[str, str]],
+    to_play: str,
+    komi: float,
+    rules: str,
+    board_size: int = BOARD_SIZE,
 ) -> dict[str, Any]:
     if rules not in KATAGO_RULES:
         raise BadRequestError(f"KataGo does not support rules {rules!r}.")
@@ -90,8 +97,8 @@ def _base_query(
         "moves": katago_moves,
         "rules": KATAGO_RULES[rules],
         "komi": komi,
-        "boardXSize": BOARD_SIZE,
-        "boardYSize": BOARD_SIZE,
+        "boardXSize": board_size,
+        "boardYSize": board_size,
     }
     if not katago_moves:
         query["initialPlayer"] = to_play
@@ -117,6 +124,7 @@ def analyze_with_katago(
     rules: str,
     params: dict[str, Any],
     output: dict[str, Any],
+    board_size: int = BOARD_SIZE,
     time_budget_ms: float | None = None,
     engine: KataGoEngine | None = None,
 ) -> dict[str, Any]:
@@ -156,7 +164,7 @@ def analyze_with_katago(
     )
     temperature = float(params.get("temperature", 0.0) or 0.0)
 
-    base = _base_query(moves, to_play, komi, rules)
+    base = _base_query(moves, to_play, komi, rules, board_size)
     top_moves: list[dict[str, Any]]
     stats: dict[str, Any] = {
         "model": KATAGO_MODEL_NAME,
@@ -227,15 +235,15 @@ def analyze_with_katago(
             stats["winrate"] = _winrate(root["winrate"])
         if include_policy and "policy" in response:
             stats["policy"] = to_lucidtree_order(
-                _scale_policy(response["policy"], temperature)
+                _scale_policy(response["policy"], temperature), board_size
             )
             if temperature not in (0.0, 1.0):
                 # Keep top-move priors consistent with the scaled policy.
                 for entry, info in zip(top_moves, move_infos, strict=True):
                     row_col = _row_col(info["move"])
-                    entry["policy"] = stats["policy"][_lt_index(row_col)]
+                    entry["policy"] = stats["policy"][_lt_index(row_col, board_size)]
         if include_ownership and "ownership" in response:
-            stats["ownership"] = to_lucidtree_order(response["ownership"])
+            stats["ownership"] = to_lucidtree_order(response["ownership"], board_size)
         if graph_length:
             stats["prediction_graphs"] = [
                 [_row_col(m) for m in info.get("pv", [])[1 : graph_length + 1]]
@@ -258,18 +266,18 @@ def analyze_with_katago(
             key=lambda i: policy[i],
             reverse=True,
         )[:include_top_moves]
-        top_points = [_katago_point(i) for i in ranked]
+        top_points = [_katago_point(i, board_size) for i in ranked]
         top_moves = [{"move": point, "score_lead": None} for point in top_points]
         stats.update({"score_lead": root.get("rawLead", root.get("scoreLead"))})
         if include_winrate:
             stats["winrate"] = _winrate(root.get("rawWinrate", root["winrate"]))
         scaled = _scale_policy(policy, temperature)
         if include_policy:
-            stats["policy"] = to_lucidtree_order(scaled)
+            stats["policy"] = to_lucidtree_order(scaled, board_size)
             for entry, i in zip(top_moves, ranked, strict=True):
                 entry["policy"] = scaled[i]
         if include_ownership and "ownership" in response:
-            stats["ownership"] = to_lucidtree_order(response["ownership"])
+            stats["ownership"] = to_lucidtree_order(response["ownership"], board_size)
         stats["policy_softmax_temperature"] = temperature
 
         if include_winrate and top_moves:
@@ -288,7 +296,14 @@ def analyze_with_katago(
 
         if graph_length:
             graphs, truncated = _greedy_graphs(
-                engine, base, to_play, top_points, graph_length, deadline, timeout_s
+                engine,
+                base,
+                to_play,
+                top_points,
+                graph_length,
+                deadline,
+                timeout_s,
+                board_size,
             )
             stats["prediction_graphs"] = graphs
             stats["prediction_graphs_truncated"] = truncated
@@ -297,20 +312,20 @@ def analyze_with_katago(
     return {"top_moves": top_moves, "algorithm": algo, "stats": stats}
 
 
-def _lt_index(row_col: tuple[int, int]) -> int:
+def _lt_index(row_col: tuple[int, int], board_size: int) -> int:
     row, col = row_col
     if row < 0:
-        return PASS_INDEX
-    return row * BOARD_SIZE + col
+        return board_size * board_size  # pass
+    return row * board_size + col
 
 
-def _katago_point(katago_index: int) -> str:
-    """A KataGo policy index as a GTP point ('PASS' for 361)."""
-    if katago_index == BOARD_SIZE * BOARD_SIZE:
+def _katago_point(katago_index: int, board_size: int) -> str:
+    """A KataGo policy index as a GTP point ('PASS' for the last one)."""
+    if katago_index == board_size * board_size:
         return "PASS"
-    y, x = divmod(katago_index, BOARD_SIZE)
+    y, x = divmod(katago_index, board_size)
     letters = "ABCDEFGHJKLMNOPQRST"
-    return f"{letters[x]}{BOARD_SIZE - y}"
+    return f"{letters[x]}{board_size - y}"
 
 
 def _other(color: str) -> str:
@@ -332,6 +347,7 @@ def _greedy_graphs(
     length: int,
     deadline: float | None,
     timeout_s: Callable[[float | None], float],
+    board_size: int,
 ) -> tuple[list[list[tuple[int, int]]], bool]:
     """
     For each candidate, follow KataGo's top policy move `length` times (the
@@ -361,7 +377,7 @@ def _greedy_graphs(
         for i, result in zip(indices, results, strict=True):
             policy = result[0]["policy"]
             best = max(range(len(policy)), key=lambda j: policy[j])
-            point = _katago_point(best)
+            point = _katago_point(best, board_size)
             graphs[i].append(gtp_to_row_col(point))
             last = lines[i][-1][1]
             lines[i] = [*lines[i], [colors[i], _katago_move(point)]]
@@ -377,6 +393,7 @@ def winrate_with_katago(
     *,
     komi: float = 6.5,
     rules: str = "japanese",
+    board_size: int = BOARD_SIZE,
     time_budget_ms: float | None = None,
     engine: KataGoEngine | None = None,
 ) -> list[dict[str, float]]:
@@ -391,7 +408,7 @@ def winrate_with_katago(
         return []
     engine = engine or get_engine()
     query = {
-        **_base_query(moves, moves[0][0], komi, rules),
+        **_base_query(moves, moves[0][0], komi, rules, board_size),
         "maxVisits": int(params.get("max_visits") or 1),
         "analyzeTurns": list(range(1, len(moves) + 1)),
     }
