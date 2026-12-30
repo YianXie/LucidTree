@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import torch
 from django.test import override_settings
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -584,8 +585,44 @@ class TestModelSelection:
         assert response.data == {
             "models": ["v1", "v2"],
             "default": "v3",
+            "defaults": {},
+            "board_sizes": {},
             "katago": {"available": True, "network": "kata1-b18"},
         }
+
+    def test_models_reports_board_sizes(
+        self, tmp_path: Any, api_client: APIClient
+    ) -> None:
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        torch.save({}, models_dir / "v3.pt")
+        torch.save({"board_size": 9}, models_dir / "v3-9x9.pt")
+        with patch("lucidtree.nn.agent.root", tmp_path):
+            response = api_client.get("/api/models/")
+        assert response.data["defaults"] == {"19": "v3", "9": "v3-9x9"}
+        assert response.data["board_sizes"] == {"v3": 19, "v3-9x9": 9}
+
+    @patch("api.game_api.services.generate_winrate", return_value=[])
+    @patch("lucidtree.engine.analysis.load_model")
+    def test_9x9_uses_its_own_default(
+        self, mock_load: Any, _mock_winrate: Any, api_client: APIClient
+    ) -> None:
+        mock_load.return_value.trained_board_size = 9
+        response = api_client.post(
+            "/api/winrate/", {"moves": [], "board_size": 9}, format="json"
+        )
+        assert response.status_code == 200
+        assert mock_load.call_args.kwargs["model"] == "v3-9x9"
+
+    @patch("lucidtree.engine.analysis.load_model", side_effect=FileNotFoundError)
+    def test_9x9_without_its_model_is_a_bad_request(
+        self, _mock_load: Any, api_client: APIClient
+    ) -> None:
+        response = api_client.post(
+            "/api/winrate/", {"moves": [], "board_size": 9}, format="json"
+        )
+        assert response.status_code == 400
+        assert "v3-9x9" in response.data["detail"]
 
     def test_models_empty_without_directory(
         self, tmp_path: Any, api_client: APIClient
@@ -601,6 +638,8 @@ class TestModelSelection:
         assert response.data == {
             "models": [],
             "default": "v3",
+            "defaults": {},
+            "board_sizes": {},
             "katago": {"available": False, "reason": "no katago"},
         }
 

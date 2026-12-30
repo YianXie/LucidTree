@@ -81,7 +81,7 @@ def test_main_exits_non_zero_on_failure() -> None:
         assert dl.main([]) == 1
 
 
-@pytest.mark.parametrize("name", ["v1", "v2", "v3"])
+@pytest.mark.parametrize("name", ["v1", "v2", "v3", "v3-9x9"])
 def test_main_downloads_named_model_from_hugging_face(name: str) -> None:
     with patch.object(dl, "download_checkpoint") as download:
         assert dl.main(["--model", name]) == 0
@@ -108,4 +108,5 @@ def test_main_skip_existing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert [c.args[1] for c in download.call_args_list] == [
         Path("models") / "v2.pt",
         Path("models") / "v3.pt",
+        Path("models") / "v3-9x9.pt",
     ]

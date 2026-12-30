@@ -7,9 +7,41 @@ README); add each new checkpoint's result here.
 
 | Version | Checkpoint | Network | Input planes | Training data | Train command |
 |---|---|---|---|---|---|
+| v3-9x9 | `models/v3-9x9.pt` | same as v2 | same as v2 (18) | KataGo kata1 9×9 self-play, from v3's weights | see below |
 | v3 | `models/v3.pt` | same as v2 | same as v2 (18) | pro games + KataGo kata1 self-play | `train --arch v3 --epochs 5` |
 | v2 | `models/v2.pt` | ResNet 6×128 + global pooling | 18 | pro games (filtered) | `train --arch v2 --epochs 20` |
 | v1 | `models/v1.pt` | plain 10-layer CNN, 128 ch | 6 | pro games | `train` |
+
+## v3-9x9: v3 fine-tuned for 9×9 (December 2026)
+
+The default model on 9×9 boards. 19×19 still uses v3.
+
+- **Why.** v3's network runs on any board size and its moves are usable on 9×9, but its winrates
+  there are wrong: it scored nearly every early position as lost for White.
+- **Data.** The 9×9 games in the same 22 days of kata1 archives as v3: 355k train, 46k val and 44k
+  test positions. The policy learns from all of them.
+- **Komi.** The network has no komi input. The value head trains only on games equivalent to komi
+  6.5 under Chinese rules (`--value-komi-range 5.5 6.5`), about a quarter of the positions.
+  Its winrates are for that komi, where Black is slightly ahead with perfect play.
+- **Training.** From v3's weights, 10 epochs at peak LR 2e-4 and batch 256: 17 minutes on an
+  Apple-silicon laptop. Commands: "Fine-tuning for 9×9" in the README. The best checkpoint is epoch 9
+  of 10 (val loss 1.921), and validation loss was flat over the last three epochs.
+- **Results.** Test top-1 53.7%, top-5 91.3%, test loss 1.910. On 12,000 held-out 9×9
+  positions, 2,881 of them at the trained komi:
+
+  | | v3 | v3-9x9 |
+  |---|---|---|
+  | Top-1 move accuracy | 47.7% | 53.8% |
+  | Predicts the right winner | 65% | 77% |
+  | Value MSE against the result (always 0 scores about 1) | 1.04 | 0.60 |
+
+- **Strength: +182 Elo over v3 on 9×9** (95% CI +130..+242): 148 wins, 0 draws, 52 losses in 200
+  games (200 simulations each, komi 6.5, paired 6-move openings from kata1 games, GnuGo referee).
+  All games ended by two passes, and Black won 96 of 200.
+- **Limits.** Winrates are overconfident on an empty board (97% for Black).
+
+PRs: [#62](https://github.com/YianXie/LucidTree/pull/62) (9×9 support),
+[#63](https://github.com/YianXie/LucidTree/pull/63) (match openings).
 
 ## v3: KataGo self-play data (December 2026)
 

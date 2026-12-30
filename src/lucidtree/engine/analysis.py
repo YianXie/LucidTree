@@ -17,6 +17,7 @@ from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
 from lucidtree.nn.agent import (
     DEFAULT_MODEL_NAME,
+    DEFAULT_MODEL_NAMES,
     get_policy_value,
     load_model,
     pick_moves_mcts,
@@ -37,14 +38,16 @@ MAX_SEED = 2**32 - 1
 
 
 def load_requested_model(
-    params: dict[str, Any], device: torch.device
+    params: dict[str, Any], device: torch.device, board_size: int = BOARD_SIZE
 ) -> tuple[str, PolicyValueModel]:
     """
-    Load the checkpoint a request names in params.model (default v1)
+    Load the checkpoint a request names in params.model (by default, the one
+    for the board size: v3 on 19x19, v3-9x9 on 9x9)
 
     A model the client asked for that this server does not have is a bad
-    request. A missing default checkpoint stays a server error, which the
-    health check also reports.
+    request, and so is a 9x9 board without the optional 9x9 checkpoint. A
+    missing main default (v3) stays a server error, which the health check
+    also reports.
 
     Raises:
         BadRequestError: if params.model names a checkpoint that is not present
@@ -52,7 +55,8 @@ def load_requested_model(
     Returns:
         tuple[str, PolicyValueModel]: the model name and the loaded model
     """
-    model_name = params.get("model", DEFAULT_MODEL_NAME)
+    default = DEFAULT_MODEL_NAMES.get(board_size, DEFAULT_MODEL_NAME)
+    model_name = params.get("model", default)
     try:
         return model_name, load_model(model=model_name, device=device)
     except FileNotFoundError:
@@ -339,7 +343,7 @@ def _analyze_position(
 
             # Load once: every search below (and the policy/winrate block) reuses it.
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            model_name, model = load_requested_model(params, device)
+            model_name, model = load_requested_model(params, device, board.size)
             require_board_size(model_name, model, board.size)
             policy_device = device
 
@@ -414,7 +418,9 @@ def _analyze_position(
             if use_time_limit:
                 nn_kw["max_time_ms"] = max_time_ms
 
-            model_name, checkpoint_model = load_requested_model(params, device)
+            model_name, checkpoint_model = load_requested_model(
+                params, device, board.size
+            )
             require_board_size(model_name, checkpoint_model, board.size)
             top_moves = pick_moves_nn(
                 model=checkpoint_model,
