@@ -8,7 +8,11 @@ from django.conf import settings
 
 from api.common.utils import build_board_from_request, parse_move, parse_player
 from lucidtree.constants import BLACK_COLOR, BOARD_SIZE
-from lucidtree.engine.analysis import analyze_position, load_requested_model
+from lucidtree.engine.analysis import (
+    analyze_position,
+    load_requested_model,
+    require_board_size,
+)
 from lucidtree.engine.winrate import generate_winrate
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
@@ -19,23 +23,6 @@ from lucidtree.nn.agent import DEFAULT_MODEL_NAME, available_model_names, load_m
 # fmt: on
 
 logger = logging.getLogger(__name__)
-
-
-def _require_19x19(board_size: int) -> None:
-    """
-    Reject other board sizes for LucidTree's own algorithms
-
-    The checkpoints are trained on 19x19 only.
-
-    Raises:
-        BadRequestError: if the board is not 19x19
-    """
-    if board_size != BOARD_SIZE:
-        raise BadRequestError(
-            f"LucidTree's own engines only support {BOARD_SIZE}x{BOARD_SIZE} boards. "
-            f"Set params.model to '{KATAGO_MODEL_NAME}' for a "
-            f"{board_size}x{board_size} board."
-        )
 
 
 def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
@@ -95,7 +82,6 @@ def analyze(validated_data: dict[str, Any], /) -> dict[str, Any]:
             time_budget_ms=settings.LUCIDTREE_LIMITS["REQUEST_TIME_BUDGET_MS"],
         )
 
-    _require_19x19(board_size)
     return analyze_position(
         algo=algo,
         board=board,
@@ -134,7 +120,6 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
             )
         }
 
-    _require_19x19(board_size)
     device = params.get("device", None)
     temperature = params.get("temperature", 0.0)
 
@@ -145,17 +130,22 @@ def winrate(validated_data: dict[str, Any], /) -> dict[str, Any]:
     else:
         device = torch.device(device)
 
-    _, model = load_requested_model(params, device)
+    model_name, model = load_requested_model(params, device)
+    require_board_size(model_name, model, board_size, trained=True)
 
     return {
         "winrate": generate_winrate(
             [
-                (parse_player(color).get_color(), parse_move(point))
+                (
+                    parse_player(color).get_color(),
+                    parse_move(point, board_size=board_size),
+                )
                 for color, point in moves
             ],
             device=device,
             temperature=temperature,
             model=model,
+            board_size=board_size,
         )
     }
 

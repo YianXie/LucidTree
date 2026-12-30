@@ -66,7 +66,7 @@ def test_protocol_basics() -> None:
     assert respond(engine, "known_command frobnicate") == "= false\n\n"
     assert respond(engine, "frobnicate") == "? unknown command\n\n"
     assert respond(engine, "# just a comment") == ""
-    assert respond(engine, "boardsize 9") == "? unacceptable size\n\n"
+    assert respond(engine, "boardsize 13") == "? unacceptable size\n\n"
     assert respond(engine, "boardsize 19") == "=\n\n"
     assert engine.handle("quit") == ("=\n\n", True)
 

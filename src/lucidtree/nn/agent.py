@@ -11,9 +11,9 @@ import numpy as np
 import torch
 
 from lucidtree.common.paths import get_project_root
-from lucidtree.constants import KOMI, PASS_INDEX, PASS_MOVE_POSITION, RULES, WHITE_COLOR
+from lucidtree.constants import BOARD_SIZE, KOMI, RULES, WHITE_COLOR
 from lucidtree.go.board import Board
-from lucidtree.go.coordinates import index_to_row_col, row_col_to_index
+from lucidtree.go.coordinates import index_to_row_col, pass_index, row_col_to_index
 from lucidtree.go.move import Move
 from lucidtree.go.player import Player
 from lucidtree.minimax.search import next_best_moves
@@ -156,11 +156,13 @@ def load_model(
 def _load_checkpoint(path: Path, device: torch.device) -> PolicyValueModel:
     """
     Read a checkpoint file into a fresh model on `device`. The architecture
-    comes from the checkpoint's `model_config` (absent means v1).
+    comes from the checkpoint's `model_config` (absent means v1), and the board
+    size it was trained on from `board_size` (absent means 19).
     """
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     checkpoint_model = build_model(checkpoint.get("model_config"))
     checkpoint_model.load_state_dict(checkpoint["model_state_dict"])
+    checkpoint_model.trained_board_size = int(checkpoint.get("board_size", BOARD_SIZE))
     return checkpoint_model.to(device)
 
 
@@ -219,10 +221,12 @@ def pick_moves_mcts(
                 legal_actions[sample_move_index(legal_visits, move_temperature)]
             )
             top_moves = _put_first(
-                index_to_row_col(chosen), top_moves, include_top_moves
+                index_to_row_col(chosen, board.size), top_moves, include_top_moves
             )
             if include_visits:
-                visits = [int(root.N[row_col_to_index(*m)]) for m in top_moves]
+                visits = [
+                    int(root.N[row_col_to_index(*m, board.size)]) for m in top_moves
+                ]
     return top_moves, visits
 
 
@@ -254,9 +258,9 @@ def _put_first(
 
 
 def _nn_move_is_playable(board: Board, idx: int) -> bool:
-    if idx == PASS_INDEX:
+    if idx == pass_index(board.size):
         return True
-    move_pos = index_to_row_col(idx)
+    move_pos = index_to_row_col(idx, board.size)
     return (
         board.move_is_valid(
             Move(move_pos[0], move_pos[1], board.get_current_player().get_color())
@@ -299,9 +303,7 @@ def pick_moves_nn(
     top_moves = []
     for idx in order:
         if _nn_move_is_playable(board, idx):
-            top_moves.append(
-                PASS_MOVE_POSITION if idx == PASS_INDEX else index_to_row_col(idx)
-            )
+            top_moves.append(index_to_row_col(idx, board.size))
 
         if len(top_moves) >= include_top_moves:
             break
@@ -316,9 +318,7 @@ def pick_moves_nn(
         while weights.sum() > 0:
             idx = sample_move_index(weights, move_temperature)
             if _nn_move_is_playable(board, idx):
-                chosen = (
-                    PASS_MOVE_POSITION if idx == PASS_INDEX else index_to_row_col(idx)
-                )
+                chosen = index_to_row_col(idx, board.size)
                 top_moves = _put_first(chosen, top_moves, include_top_moves)
                 break
             weights[idx] = 0.0

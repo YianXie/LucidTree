@@ -39,7 +39,7 @@ import random
 import sys
 from pathlib import Path
 
-from lucidtree.constants import KOMI
+from lucidtree.constants import BOARD_SIZE, KOMI, SUPPORTED_BOARD_SIZES
 from lucidtree.gtp.match import (
     EloEstimate,
     GameResult,
@@ -67,6 +67,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--parallel", type=int, default=1, help="games played at the same time"
     )
     parser.add_argument("--komi", type=float, default=KOMI)
+    parser.add_argument(
+        "--board-size",
+        type=int,
+        choices=SUPPORTED_BOARD_SIZES,
+        default=BOARD_SIZE,
+        help="board size; openings of other sizes are skipped (default: 19)",
+    )
     parser.add_argument(
         "--rules",
         choices=("chinese", "japanese"),
@@ -173,7 +180,10 @@ def main(argv: list[str] | None = None) -> int:
     openings = []
     if args.openings:
         openings = load_openings(
-            args.openings, args.opening_moves, rng=random.Random(args.seed)
+            args.openings,
+            args.opening_moves,
+            rng=random.Random(args.seed),
+            board_size=args.board_size,
         )
         print(f"Loaded {len(openings)} openings of {args.opening_moves} moves")
         if not openings:
@@ -197,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         komi=args.komi,
         rules=args.rules,
         max_moves=args.max_moves,
+        board_size=args.board_size,
         openings=openings,
         referee=args.referee,
         out_dir=args.out,

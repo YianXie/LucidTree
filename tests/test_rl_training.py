@@ -9,10 +9,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lucidtree.nn.datasets.precomputed_dataset import (
-    NUM_POLICY_OUTPUTS,
-    PackedPolicyValueDataset,
-)
+from lucidtree.constants import PASS_INDEX
+from lucidtree.nn.datasets.precomputed_dataset import PackedPolicyValueDataset
 from lucidtree.nn.evaluate import evaluate, policy_loss
 from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
 from lucidtree.nn.model import ResNetPolicyValueNetwork
@@ -81,9 +79,9 @@ def strip_soft_targets(src: Path, dst: Path) -> Path:
 
 def test_policy_loss_one_hot_matches_index_targets() -> None:
     torch.manual_seed(0)
-    logits = torch.randn(4, NUM_POLICY_OUTPUTS)
+    logits = torch.randn(4, PASS_INDEX + 1)
     moves = torch.tensor([3, 50, 361, 0])
-    one_hot = F.one_hot(moves, NUM_POLICY_OUTPUTS).float()
+    one_hot = F.one_hot(moves, PASS_INDEX + 1).float()
     for smoothing in (0.0, 0.05):
         hard, n = policy_loss(logits, moves, smoothing)
         soft, m = policy_loss(logits, one_hot, smoothing)
@@ -93,8 +91,8 @@ def test_policy_loss_one_hot_matches_index_targets() -> None:
 
 def test_policy_loss_soft_and_masked_rows() -> None:
     torch.manual_seed(0)
-    logits = torch.randn(3, NUM_POLICY_OUTPUTS)
-    target = torch.zeros(3, NUM_POLICY_OUTPUTS)
+    logits = torch.randn(3, PASS_INDEX + 1)
+    target = torch.zeros(3, PASS_INDEX + 1)
     target[0, [1, 2]] = torch.tensor([0.75, 0.25])
     target[2, 7] = 1.0  # row 1 stays zero: left out
     loss, count = policy_loss(logits, target)
@@ -116,7 +114,7 @@ def test_soft_targets_follow_visits_and_mask_fast_searches(generation: Path) -> 
     indices = list(range(len(soft)))
     _, moves, _ = plain.__getitems__(indices)
     _, targets, values = soft.__getitems__(indices)
-    assert targets.shape == (len(soft), NUM_POLICY_OUTPUTS)
+    assert targets.shape == (len(soft), PASS_INDEX + 1)
 
     full = np.concatenate([np.load(s)["full_search"] for s in soft.shard_paths])
     mass = targets.sum(dim=1).numpy()

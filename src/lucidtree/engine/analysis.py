@@ -63,6 +63,35 @@ def load_requested_model(
         ) from None
 
 
+def require_board_size(
+    model_name: str, model: PolicyValueModel, size: int, *, trained: bool = False
+) -> None:
+    """
+    Check that a model can be used on a board of `size`
+
+    Args:
+        model_name (str): the name to show in the error
+        model (PolicyValueModel): the loaded model
+        size (int): the requested board size
+        trained (bool, optional): also require that the model was trained on
+            this size. A v2-architecture network runs on any size, but its
+            winrates mean nothing on one it has never seen. Defaults to False.
+
+    Raises:
+        BadRequestError: if it cannot
+    """
+    if model.supports_board_size(size) and (
+        not trained or model.trained_board_size == size
+    ):
+        return
+    own = model.trained_board_size
+    reason = "is trained on" if trained else "only supports"
+    raise BadRequestError(
+        f"Model '{model_name}' {reason} {own}x{own} boards, but a {size}x{size} "
+        f"board was provided. Use a {size}x{size} model, or 'katago'."
+    )
+
+
 @contextmanager
 def _seeded_rngs(seed: int) -> Generator[None]:
     """
@@ -211,12 +240,15 @@ def _analyze_position(
             once it runs out. None means no overall budget.
 
     Raises:
-        ValueError: if algo is 'mcts' or 'nn' and board.size != 19
+        BadRequestError: if the algorithm or the requested model cannot play
+            on a board of this size
 
     Returns:
         dict[str, Any]: the analyzed position
     """
-    if board.size != BOARD_SIZE:
+    # Minimax's default depth is already slow on 19x19 and it is not tuned for
+    # other sizes. The networks are checked once they are loaded.
+    if algo == "minimax" and board.size != BOARD_SIZE:
         raise BadRequestError(
             f"Algorithm '{algo}' only supports {BOARD_SIZE}x{BOARD_SIZE} boards, "
             f"but a {board.size}x{board.size} board was provided."
@@ -308,6 +340,7 @@ def _analyze_position(
             # Load once: every search below (and the policy/winrate block) reuses it.
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             model_name, model = load_requested_model(params, device)
+            require_board_size(model_name, model, board.size)
             policy_device = device
 
             mcts_stats: dict[str, Any] = {}
@@ -382,6 +415,7 @@ def _analyze_position(
                 nn_kw["max_time_ms"] = max_time_ms
 
             model_name, checkpoint_model = load_requested_model(params, device)
+            require_board_size(model_name, checkpoint_model, board.size)
             top_moves = pick_moves_nn(
                 model=checkpoint_model,
                 board=board,
@@ -491,7 +525,9 @@ def _analyze_position(
             policy = policy.tolist()
             stats["policy"] = policy
             for top_move_gtp in top_moves_gtp:
-                top_move_gtp["policy"] = policy[gtp_to_index(top_move_gtp["move"])]
+                top_move_gtp["policy"] = policy[
+                    gtp_to_index(top_move_gtp["move"], board.size)
+                ]
         if include_winrate:
             stats["winrate"] = value_to_winrate(
                 value, board.get_current_player().get_color()

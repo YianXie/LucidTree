@@ -54,6 +54,11 @@ uv run python -m lucidtree.nn.train --arch v3 --epochs 5           # v2 net on p
 uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt --data data/selfplay/gen000 data/processed_v3:0.01 \
     --out models/gen001.pt --lr 2e-4 --warmup-steps 200 --epochs 2
 uv run python -m lucidtree.nn.train                               # v1, as before (add --resume)
+# 9x9: shards from the kata1 archives, then fine-tune a v2-architecture network (value head for komi 6.5, Chinese rules)
+uv run python -m lucidtree.nn.datasets.build_v2 --board-size 9 --input data/raw/kata1/sgf --output data/processed_9x9 \
+    --kata1-min-komi 4 --kata1-max-komi 10 --min-moves 10
+uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt --data data/processed_9x9 --out models/v3-9x9.pt \
+    --value-komi-range 5.5 6.5 --lr 2e-4 --warmup-steps 200 --epochs 10 --amp off
 
 # GTP engine (stdin/stdout) and Elo match runner (see "Measuring Strength" in README)
 uv run python -m lucidtree.gtp --model models/v1.pt --sims 400
@@ -160,7 +165,7 @@ and a black-to-move plane. Every model has `feature_set` ("v1"/"v2") and `config
 v1 checkpoints such as the deployed `v1.pt` load unchanged. Code that accepts a network is
 typed `PolicyValueModel`.
 
-v2 data (`datasets/build_v2.py`) drops games that are not 19×19, have handicap/setup stones, a
+v2 data (`datasets/build_v2.py`) drops games that are not `--board-size` (default 19), have handicap/setup stones, a
 komi outside 5.5–7.5 after `normalize_komi` (Chinese stone komi 3.75/3.8 = 7.5, 2.75/2.8 = 5.5;
 scaled `KM[375]` = 3.75 stones), no winner or fewer than 30 moves; splits by
 game; and stores one orientation per position bit-packed. Every shard also has float16
@@ -210,6 +215,19 @@ shards are compressed `.npz`, so every read decompresses a whole shard, and the 
 only a few decompressed shards in memory. The sampler shuffles within blocks of shards so each
 shard is decompressed about once per epoch per worker.
 
+### 9×9
+
+The search, GTP engine (`boardsize 9`), match runner (`scripts.match --board-size 9`), API, `build_v2 --board-size 9` and
+the trainer work on 9×9; self-play and the RL loop are still 19×19. Sizes come from `board.size` (index helpers in
+`go/coordinates.py` take a `board_size` argument, default 19) and from the shards' `board_size`, never from
+`BOARD_SIZE`. v2-architecture networks are size-agnostic (`PolicyValueModel.supports_board_size`), v1 is not. The trainer
+stores the shards' size in the checkpoint as `board_size`, loaded as `model.trained_board_size` (absent = 19). A 19×19
+network plays decent 9×9 moves but its values there are wrong, hence the `/winrate/` check.
+
+9×9 kata1 shards store `build_v2.equivalent_komi` in `komi`: KataGo's games mix scoring rules, and the fair 9×9 komi is 7
+under area scoring, 6.5 with a button and 6 under territory scoring, so komi is shifted to the area scale (NaN = `taxALL`
+games, never in the value loss). `--value-komi-range 5.5 6.5` then trains the value head for komi 6.5, Chinese rules.
+
 ### Search Algorithms (`lucidtree.mcts`, `lucidtree.minimax`)
 
 - **MCTS**: PUCT-based tree search. Each `Node` stores visit counts (N), accumulated values (W), and policy priors (P). The network provides priors and leaf evaluations.
@@ -257,7 +275,7 @@ deterministic by default (no Dirichlet noise, best move taken), so `seed` alone 
 samples `top_moves[0]` from root visits ** (1/T) (MCTS, after the search, so the golden master is
 unaffected) or the policy at T (nn); the other top moves keep their order, prediction graphs stay
 greedy, minimax ignores it. Draws use numpy's global RNG, so `seed` makes them reproducible. All algorithms require a
-19×19 board; anything else raises `BadRequestError` (9×9 requests go to KataGo, see REST API).
+19×19 board except mcts/nn with a v2-architecture network (see "9×9" below).
 
 ### Strength measurement (`lucidtree.gtp`)
 
@@ -352,7 +370,7 @@ Routes are mounted under `/api/` (`src/api/game_api/urls.py`):
 - `POST /api/analyze/` — request: `moves` (list of `[color, point]`), `to_play` (`"B"`/`"W"`),
   `algo`, `params`, `output`, optional `komi` (serializer default **6.5**, unlike
   `constants.KOMI = 7.5`), `rules` (`"japanese"`/`"chinese"`) and `board_size` (9 or 19 = `constants.SUPPORTED_BOARD_SIZES`,
-  default 19; also on `/winrate/`). Only KataGo plays 9×9: `services._require_19x19` answers 9×9 for every other model with a 400.
+  default 19; also on `/winrate/`). On 9×9 `analysis.require_board_size` answers v1 and minimax with a 400, and `/winrate/` also any model whose `trained_board_size` is not 9.
   Response: `top_moves`, `algorithm`, `stats`. `komi`/`rules` only affect
   `Board.calculate_score` (MCTS terminal nodes, minimax leaves); the network has no komi input.
   The serializer type/range-checks params and output against `settings.LUCIDTREE_LIMITS`,
@@ -395,7 +413,7 @@ driver or `DATABASE_URL` handling. ALLOWED_HOSTS is localhost plus the comma-sep
 - **GTP notation** (external): `A1`–`T19` (column letter + row number from bottom, no `I`)
 - **Internal**: `(row, col)` tuples, 0-indexed from the **bottom-left**: row 0 is GTP row 1,
   so `A1` is `(0, 0)` and `T19` is `(18, 18)`. This matches sgfmill's convention.
-- **Pass move**: `(-1, -1)` (`PASS_MOVE_POSITION`); pass index for the policy vector is `361` (`PASS_INDEX`)
+- **Pass move**: `(-1, -1)` (`PASS_MOVE_POSITION`); pass index for the policy vector is `361` (`PASS_INDEX`) on 19×19, `coordinates.pass_index(size)` in general
 
 Conversions live in `src/lucidtree/go/coordinates.py` (`gtp_to_row_col`, `row_col_to_gtp`,
 `gtp_to_index`, `index_to_gtp`, `row_col_to_index`, `index_to_row_col`).

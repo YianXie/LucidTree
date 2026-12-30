@@ -30,6 +30,7 @@ Planes (``V2_PLANES`` = 18):
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any
 
 import numpy as np
@@ -168,7 +169,7 @@ def encode_for_model(model: object, board: Board) -> torch.Tensor:
 #
 # Symmetry k (0-7) is k % 4 quarter turns of the (row, col) array, followed by
 # a left-right flip when k >= 4. The same function transforms the planes and
-# (through POLICY_PERMUTATIONS) the policy target, so the two cannot disagree.
+# (through policy_permutations) the policy target, so the two cannot disagree.
 
 
 def apply_symmetry(planes: np.ndarray, symmetry: int) -> np.ndarray:
@@ -182,7 +183,12 @@ def apply_symmetry(planes: np.ndarray, symmetry: int) -> np.ndarray:
     return np.ascontiguousarray(out)
 
 
-def _policy_permutations(size: int) -> np.ndarray:
+@cache
+def policy_permutations(size: int) -> np.ndarray:
+    """
+    table[k][i] is where policy index `i` of a `size` board lands under symmetry
+    `k`. Cached and shared, so callers must not modify it.
+    """
     points = size * size
     table = np.empty((8, points + 1), dtype=np.int64)
     index_grid = np.arange(points).reshape(size, size)
@@ -194,5 +200,5 @@ def _policy_permutations(size: int) -> np.ndarray:
     return table
 
 
-# POLICY_PERMUTATIONS[k][i] is where policy index i lands under symmetry k.
-POLICY_PERMUTATIONS = _policy_permutations(BOARD_SIZE)
+# The 19x19 table.
+POLICY_PERMUTATIONS = policy_permutations(BOARD_SIZE)

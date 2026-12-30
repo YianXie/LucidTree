@@ -1,41 +1,48 @@
-from lucidtree.constants import BOARD_SIZE, PASS_INDEX, PASS_MOVE_POSITION
+from lucidtree.constants import BOARD_SIZE, PASS_MOVE_POSITION
 from lucidtree.go.exceptions import InvalidCoordinateError
 from lucidtree.go.rules import Rules
 
 
-def row_col_to_index(row: int, col: int, /) -> int:
+def pass_index(board_size: int = BOARD_SIZE) -> int:
+    """The policy index of a pass: the one after the last board point."""
+    return board_size * board_size
+
+
+def row_col_to_index(row: int, col: int, /, board_size: int = BOARD_SIZE) -> int:
     """
     Calculate the index of a move within the encoded tensor
 
     Args:
         row (int): the row of the move
         col (int): the column of the move
+        board_size (int, optional): the size of the board. Defaults to 19.
 
     Returns:
         int: the index within the tensor
     """
-    if not Rules.row_col_is_valid(row, col):
+    if not Rules.row_col_is_valid(row, col, board_size):
         raise InvalidCoordinateError(f"Invalid position: {(row, col)}")
 
     if (row, col) == PASS_MOVE_POSITION:
-        return PASS_INDEX
-    return row * BOARD_SIZE + col
+        return pass_index(board_size)
+    return row * board_size + col
 
 
-def index_to_row_col(index: int, /) -> tuple[int, int]:
+def index_to_row_col(index: int, /, board_size: int = BOARD_SIZE) -> tuple[int, int]:
     """
     Convert a board index to a move position
 
     Args:
         index (int): the move index
+        board_size (int, optional): the size of the board. Defaults to 19.
     """
-    if not Rules.index_is_valid(index):
+    if not Rules.index_is_valid(index, board_size):
         raise InvalidCoordinateError(f"Invalid index: {index}")
 
-    if index == PASS_INDEX:
+    if index == pass_index(board_size):
         return PASS_MOVE_POSITION
 
-    row, col = divmod(index, BOARD_SIZE)
+    row, col = divmod(index, board_size)
     return row, col
 
 
@@ -71,12 +78,13 @@ def gtp_to_row_col(gtp_move: str, /) -> tuple[int, int]:
     return row, column
 
 
-def gtp_to_index(gtp_move: str, /) -> int:
+def gtp_to_index(gtp_move: str, /, board_size: int = BOARD_SIZE) -> int:
     """
     Convert a GTP move to a board index
 
     Args:
         gtp_move (str): the GTP move
+        board_size (int, optional): the size of the board. Defaults to 19.
 
     Returns:
         int: the board index
@@ -85,7 +93,7 @@ def gtp_to_index(gtp_move: str, /) -> int:
         InvalidCoordinateError: if the GTP move is invalid
     """
     row, col = gtp_to_row_col(gtp_move)
-    return row_col_to_index(row, col)
+    return row_col_to_index(row, col, board_size)
 
 
 def row_col_to_gtp(row: int, col: int, /) -> str:
@@ -117,12 +125,13 @@ def row_col_to_gtp(row: int, col: int, /) -> str:
     return f"{letter}{number}"
 
 
-def index_to_gtp(index: int, /) -> str:
+def index_to_gtp(index: int, /, board_size: int = BOARD_SIZE) -> str:
     """
     Convert a board index to a GTP move
 
     Args:
         index (int): the board index
+        board_size (int, optional): the size of the board. Defaults to 19.
 
     Returns:
         str: the GTP move
@@ -130,8 +139,8 @@ def index_to_gtp(index: int, /) -> str:
     Raises:
         InvalidCoordinateError: if the index is invalid
     """
-    if not Rules.index_is_valid(index):
+    if not Rules.index_is_valid(index, board_size):
         raise InvalidCoordinateError(f"Invalid index: {index}")
 
-    row, col = index_to_row_col(index)
+    row, col = index_to_row_col(index, board_size)
     return row_col_to_gtp(row, col)

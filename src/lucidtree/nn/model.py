@@ -21,6 +21,12 @@ class PolicyValueModel(nn.Module):
     """
 
     feature_set: str = "v1"
+    # The board size of the training data. Set when a checkpoint is loaded.
+    trained_board_size: int = BOARD_SIZE
+
+    def supports_board_size(self, size: int) -> bool:
+        """Whether the network can evaluate a board of `size` at all."""
+        return size == self.trained_board_size
 
     def config(self) -> dict[str, Any]:
         return {"arch": "v1"}
@@ -279,6 +285,10 @@ class ResNetPolicyValueNetwork(PolicyValueModel):
         v_pooled = torch.cat([v.mean(dim=(2, 3)), v.amax(dim=(2, 3))], dim=1)
         value = self.value_fc(v_pooled).squeeze(1)
         return policy_logits, value
+
+    def supports_board_size(self, size: int) -> bool:
+        """Any size: every layer is convolutional or pools over the board."""
+        return True
 
     def config(self) -> dict[str, Any]:
         return {
