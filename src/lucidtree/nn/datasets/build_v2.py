@@ -6,7 +6,7 @@ Build the v2 training shards from raw SGF games.
 
 What it does differently from the v1 pipeline (`sgf_dataset.py`):
 
-- **Filters games** that would teach the wrong thing: not 19x19, handicap or
+- **Filters games** that would teach the wrong thing: not ``--board-size`` (19), handicap or
   other setup stones (kata1: real handicap only), komi missing or outside ``--min-komi``..``--max-komi`` after
   :func:`normalize_komi` (Chinese stone komi, scaled values)
   (old no-komi games bias the value head), no recorded winner, shorter than
@@ -56,6 +56,8 @@ point of view. For these games:
 - AB/AW start positions (gtype=sgfpos/fork) are kept when there is no real
   handicap (``HA`` <= 1): the board starts from those stones. ``HA`` >= 2 is
   still skipped;
+- on 9x9 (``--board-size 9``) the stored ``komi`` is :func:`equivalent_komi`, so
+  games under area, button and territory scoring share one scale;
 - draws (integer komi) are kept with ``y_value`` 0;
 - games that began in the encore (``gtype=cleanuptraining``) are dropped, and a
   game is cut at its first two consecutive passes (later moves are
@@ -84,6 +86,7 @@ from lucidtree.constants import (
     BOARD_SIZE,
     PASS_MOVE_POSITION,
     SHARD_SIZE,
+    SUPPORTED_BOARD_SIZES,
     WHITE_COLOR,
 )
 from lucidtree.go.board import Board
@@ -105,6 +108,10 @@ _KATA1_STATS = re.compile(
     r"(?:^|\s)(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) "
     r"(-?\d+(?:\.\d+)?) v=(\d+)(?: rv=(\d+))?(?: weight=(\d+(?:\.\d+)?))?"
 )
+
+
+# The board size, when it is one plain number (KataGo writes 19x13 as "19:13").
+_SIZE = re.compile(rb"SZ\[(\d+)\]")
 
 
 @dataclass(frozen=True)
@@ -180,6 +187,35 @@ def normalize_komi(komi: float) -> float:
     return komi
 
 
+def equivalent_komi(komi: float, rules: str) -> float:
+    """
+    A 9x9 KataGo game's komi converted to its area-scoring equivalent.
+
+    Self-play games mix scoring rules, and the fair komi depends on them: on 9x9
+    it is 7 under area scoring, 6.5 with a button and 6 under territory scoring
+    (the kata1 games are drawn most often at exactly those values). The
+    network sees neither the rules nor the komi, so its value head needs games
+    that ask the same question: "does Black win by at least 7 on the board?" is
+    komi 5.5-6.5 on this scale, whichever rules the game used.
+
+    Args:
+        komi (float): the game's komi
+        rules (str): the SGF's ``RU``, e.g. ``koSIMPLEscoreAREAtaxNONEsui0button1``
+
+    Returns:
+        float: the area-scoring komi, or NaN when groups are taxed (``taxALL``)
+            or the rules are not in KataGo's format, which no shift accounts for
+            (the trainer then leaves the position out of the value loss)
+    """
+    if "taxALL" in rules:
+        return math.nan
+    if "scoreTERRITORY" in rules:
+        return komi + 1.0
+    if "scoreAREA" in rules:
+        return komi + (0.5 if "button1" in rules else 0.0)
+    return math.nan
+
+
 @dataclass
 class GameFilter:
     min_komi: float = 5.5  # pro games (after normalize_komi)
@@ -190,6 +226,7 @@ class GameFilter:
     source: str = "auto"
     kata1_min_komi: float = 5.5
     kata1_max_komi: float = 8.5
+    board_size: int = BOARD_SIZE
 
 
 def is_kata1_game(root: sgf.Tree_node) -> bool:
@@ -226,6 +263,13 @@ def encode_game(
     """
     f = game_filter or GameFilter()
     result = EncodedGame(split)
+    size = f.board_size
+    # Most games in the kata1 archives are another size; skip those before the
+    # (much slower) full parse. sgfmill checks the size again below.
+    declared = _SIZE.search(data)
+    if declared is not None and int(declared[1]) != size:
+        result.skipped = f"not {size}x{size}"
+        return result
     try:
         game = sgf.Sgf_game.from_bytes(data)
     except ValueError:
@@ -233,8 +277,8 @@ def encode_game(
         return result
     root = game.get_root()
     kata1 = f.source == "kata1" or (f.source == "auto" and is_kata1_game(root))
-    if game.get_size() != BOARD_SIZE:
-        result.skipped = "not 19x19"
+    if game.get_size() != size:
+        result.skipped = f"not {size}x{size}"
         return result
     if root.has_property("HA") and _int_or_zero(root, "HA") > 1:
         result.skipped = "handicap/setup stones"
@@ -295,9 +339,7 @@ def encode_game(
         result.skipped = "too short"
         return result
 
-    board = Board(
-        BOARD_SIZE, Player("Black", BLACK_COLOR), Player("White", WHITE_COLOR)
-    )
+    board = Board(size, Player("Black", BLACK_COLOR), Player("White", WHITE_COLOR))
     if has_setup:
         # Self-play from a given start position (gtype=sgfpos/fork, HA <= 1). The
         # side to move is set from each move below, so PL needs no handling.
@@ -323,7 +365,7 @@ def encode_game(
                 board.set_current_player(color)
                 planes = encode_board_v2(board).numpy().astype(np.uint8)
                 xs.append(np.packbits(planes.reshape(-1)))
-                policies.append(row_col_to_index(*position))
+                policies.append(row_col_to_index(*position, size))
                 values.append(
                     0 if winner_color is None else 1 if color == winner_color else -1
                 )
@@ -344,6 +386,9 @@ def encode_game(
         result.skipped = "no annotated positions"
         return result
 
+    if kata1 and size == 9:
+        komi = equivalent_komi(komi, _text(root, "RU"))
+
     result.x = np.stack(xs)
     result.y_policy = np.asarray(policies, dtype=np.int16)
     result.y_value = np.asarray(values, dtype=np.int8)
@@ -358,8 +403,12 @@ def encode_game(
 
 
 def _comment(node: sgf.Tree_node) -> str:
+    return _text(node, "C")
+
+
+def _text(node: sgf.Tree_node, prop: str) -> str:
     try:
-        return node.get("C") if node.has_property("C") else ""
+        return node.get(prop) if node.has_property(prop) else ""
     except ValueError:
         return ""
 
@@ -416,6 +465,7 @@ class ShardWriter:
     directory: Path
     shard_size: int = SHARD_SIZE
     seed: int = 0
+    board_size: int = BOARD_SIZE
     xs: list[np.ndarray] = field(default_factory=list)
     policies: list[np.ndarray] = field(default_factory=list)
     values: list[np.ndarray] = field(default_factory=list)
@@ -458,7 +508,7 @@ class ShardWriter:
             "y_value": y_value[:count][order],
             **{key: array[:count][order] for key, array in extras.items()},
             "planes": np.asarray(V2_PLANES, dtype=np.int32),
-            "board_size": np.asarray(BOARD_SIZE, dtype=np.int32),
+            "board_size": np.asarray(self.board_size, dtype=np.int32),
         }
         np.savez_compressed(
             self.directory / f"{self.written_shards:04d}.npz",
@@ -512,7 +562,12 @@ def build(
         assignments = assignments[:max_games]
     game_filter = game_filter or GameFilter()
     writers = {
-        split: ShardWriter(output_dir / split, shard_size, seed=seed)
+        split: ShardWriter(
+            output_dir / split,
+            shard_size,
+            seed=seed,
+            board_size=game_filter.board_size,
+        )
         for split in SPLITS
     }
     stats: Counter[str] = Counter()
@@ -565,6 +620,13 @@ def main(argv: list[str] | None = None) -> None:
         help="auto: detect KataGo self-play per game (root comment has "
         "startTurnIdx=); pro / kata1: treat every game as that",
     )
+    parser.add_argument(
+        "--board-size",
+        type=int,
+        choices=SUPPORTED_BOARD_SIZES,
+        default=BOARD_SIZE,
+        help="keep only games of this size (default: 19)",
+    )
     parser.add_argument("--min-komi", type=float, default=5.5, help="pro games")
     parser.add_argument("--max-komi", type=float, default=7.5, help="pro games")
     parser.add_argument("--kata1-min-komi", type=float, default=5.5)
@@ -590,6 +652,7 @@ def main(argv: list[str] | None = None) -> None:
             source=args.source,
             kata1_min_komi=args.kata1_min_komi,
             kata1_max_komi=args.kata1_max_komi,
+            board_size=args.board_size,
         ),
         shard_size=args.shard_size,
         max_games=args.max_games,

@@ -39,7 +39,7 @@ from torch.utils.data import DataLoader
 
 from lucidtree.common.logging import setup_logger
 from lucidtree.common.paths import get_project_root
-from lucidtree.constants import INFINITY
+from lucidtree.constants import BOARD_SIZE, INFINITY
 from lucidtree.nn.datasets.precomputed_dataset import (
     NPZPolicyValueDataset,
     PackedPolicyValueDataset,
@@ -666,7 +666,13 @@ def main(argv: list[str] | None = None) -> None:
         len(val_dataset),
         len(test_dataset) if test_dataset is not None else "none",
     )
+    board_size = (
+        train_dataset.board_size
+        if isinstance(train_dataset, PackedPolicyValueDataset)
+        else BOARD_SIZE
+    )
     if args.arch != "v1":
+        logger.info("Board size %dx%d", board_size, board_size)
         logger.info(
             "Value target %s (mix %.2f) | value head trained on komi %s-%s",
             args.value_target,
@@ -810,6 +816,7 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "model_state_dict": model.state_dict(),
                     "model_config": model.config(),
+                    "board_size": board_size,
                     "optimizer_state_dict": optimizer.state_dict(),
                     "scheduler_state_dict": scheduler.state_dict(),
                     "batch_size": args.batch_size,

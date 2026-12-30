@@ -8,7 +8,7 @@ import numpy.typing as npt
 import torch
 import torch.nn as nn
 
-from lucidtree.constants import BLACK_COLOR, BOARD_SIZE, INFINITY, KOMI, RULES
+from lucidtree.constants import BLACK_COLOR, INFINITY, KOMI, RULES
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import row_col_to_index
 from lucidtree.go.player import Player
@@ -24,7 +24,6 @@ class Node:
     A node represents a game state (board position).
     """
 
-    total_actions = BOARD_SIZE * BOARD_SIZE + 1
     snapshots: dict[int, npt.NDArray[np.int32]] | None = None
 
     def __init__(
@@ -49,6 +48,8 @@ class Node:
                 Leela Zero / KataGo. Used by self-play only.
         """
         self.board = board
+        # Every board point, then pass (the last index).
+        self.total_actions = board.size * board.size + 1
         self.to_play = to_play
         self.policy_weight = float(policy_weight)
         self.value_weight = float(value_weight)
@@ -114,7 +115,7 @@ class Node:
         legal_moves = self.board.get_legal_moves(self.to_play.get_color())
         for move in legal_moves:
             row, col = move.get_position()
-            idx = row_col_to_index(row, col)
+            idx = row_col_to_index(row, col, self.board.size)
             self.legal_mask[idx] = True
 
         # v1 models get features.encode_board, exactly as before.
@@ -302,5 +303,5 @@ class Node:
         if not self.legal_mask[best_action]:
             # Nothing is legal at all; the scalar loop never entered its body
             # and fell through to this same index.
-            return np.int64(BOARD_SIZE * BOARD_SIZE)
+            return np.int64(self.total_actions - 1)
         return np.int64(best_action)

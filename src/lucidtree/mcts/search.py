@@ -7,9 +7,9 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from lucidtree.constants import BLACK_COLOR, KOMI, PASS_INDEX, RULES
+from lucidtree.constants import BLACK_COLOR, KOMI, RULES
 from lucidtree.go.board import Board
-from lucidtree.go.coordinates import index_to_row_col
+from lucidtree.go.coordinates import index_to_row_col, pass_index
 from lucidtree.go.player import Player
 from lucidtree.mcts.node import EvalCache, Node
 from lucidtree.nn.agent import load_model
@@ -115,6 +115,8 @@ class MCTS:
             cache = shared_cache
         else:
             cache = {} if use_nn_cache else None
+        size = board.size
+        pass_action = pass_index(size)
         cache_size_before = len(cache) if cache is not None else 0
         evaluations = 0
 
@@ -164,11 +166,11 @@ class MCTS:
                     move_color = node.to_play.get_color()
                     next_board = node.board.copy()
 
-                    if child_action.item() == PASS_INDEX:
+                    if child_action.item() == pass_action:
                         next_board.pass_move()
                     else:
                         next_board.place_move(
-                            index_to_row_col(child_action.item()), move_color
+                            index_to_row_col(child_action.item(), size), move_color
                         )
 
                     next_player = node.to_play.opponent
@@ -288,6 +290,8 @@ class MCTS:
         visits = []
         if include_visits:
             visits = [root.N[move] for move in top_moves]
-        top_moves_row_col = [index_to_row_col(int(move)) for move in top_moves]
+        top_moves_row_col = [
+            index_to_row_col(int(move), root.board.size) for move in top_moves
+        ]
 
         return top_moves_row_col, visits

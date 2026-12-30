@@ -26,14 +26,15 @@ from lucidtree.constants import (
     BOARD_SIZE,
     EMPTY_COLOR,
     KOMI,
-    PASS_INDEX,
     PASS_MOVE_POSITION,
+    SUPPORTED_BOARD_SIZES,
     WHITE_COLOR,
 )
 from lucidtree.go.board import Board
 from lucidtree.go.coordinates import (
     gtp_to_row_col,
     index_to_row_col,
+    pass_index,
     row_col_to_gtp,
     row_col_to_index,
 )
@@ -109,19 +110,19 @@ def parse_color(token: str) -> int:
     raise GtpError("invalid color")
 
 
-def parse_vertex(token: str) -> tuple[int, int]:
+def parse_vertex(token: str, board_size: int = BOARD_SIZE) -> tuple[int, int]:
     """
     Parse a GTP vertex ("D4", "pass"; any case) into (row, col).
 
     Raises:
-        GtpError: if the token is not a vertex on a 19x19 board
+        GtpError: if the token is not a vertex on a board of `board_size` (19)
     """
     try:
         position = gtp_to_row_col(token)
     except (InvalidCoordinateError, ValueError):
         raise GtpError("invalid vertex") from None
     if position != PASS_MOVE_POSITION and not all(
-        0 <= value < BOARD_SIZE for value in position
+        0 <= value < board_size for value in position
     ):
         # gtp_to_row_col accepts any letter/number pair, e.g. "Z99".
         raise GtpError("invalid vertex")
@@ -264,11 +265,10 @@ class NetworkPicker:
             index, winrate, ranking = self._pick_mcts(board, komi, rules, sample)
         else:
             index, winrate, ranking = self._pick_nn(board, sample)
-        if self.pass_when_settled and index != PASS_INDEX:
+        passing = pass_index(board.size)
+        if self.pass_when_settled and index != passing:
             index = self._avoid_pointless(board, ranking, index)
-        if (self.avoid_repetition or self.max_ko_captures > 0) and (
-            index != PASS_INDEX
-        ):
+        if (self.avoid_repetition or self.max_ko_captures > 0) and (index != passing):
             index = self._avoid_cycles(board, ranking, index)
 
         if winrate < self.resign_threshold:
@@ -281,10 +281,11 @@ class NetworkPicker:
         ):
             return MoveChoice(None, winrate)
 
-        position = (
-            PASS_MOVE_POSITION if index == PASS_INDEX else index_to_row_col(index)
-        )
-        return MoveChoice(position, winrate)
+        return MoveChoice(index_to_row_col(index, board.size), winrate)
+
+    def supports_board_size(self, size: int) -> bool:
+        """Whether the network can play on a board of `size`."""
+        return self.model.supports_board_size(size)
 
     def reset(self) -> None:
         """Forget per-game state (called on clear_board)."""
@@ -299,18 +300,19 @@ class NetworkPicker:
         that got `min_meaningful_share` of `index`'s weight; else pass.
         """
         color = board.get_current_player().get_color()
+        size = board.size
         classes = classify_points(board, color)
-        if index_to_row_col(index) not in classes.pointless:
+        if index_to_row_col(index, size) not in classes.pointless:
             return index
 
         weights, prior, legal = ranking.weights, ranking.prior, ranking.legal
         excluded = np.zeros(weights.size, dtype=np.bool_)
-        excluded[PASS_INDEX] = True
+        excluded[pass_index(size)] = True
         invasion = np.zeros(weights.size, dtype=np.bool_)
         for point in classes.pointless:
-            excluded[row_col_to_index(*point)] = True
+            excluded[row_col_to_index(*point, size)] = True
         for point in classes.invasion:
-            invasion[row_col_to_index(*point)] = True
+            invasion[row_col_to_index(*point, size)] = True
 
         ordinary = legal & ~excluded & ~invasion
         if ordinary.any():
@@ -326,7 +328,7 @@ class NetworkPicker:
             and invading[best] >= self.min_meaningful_share * weights[index]
         ):
             return best
-        return PASS_INDEX
+        return pass_index(size)
 
     def _avoid_cycles(self, board: Board, ranking: _Ranking, index: int) -> int:
         """
@@ -336,11 +338,12 @@ class NetworkPicker:
         `pass_when_settled` calls pointless and invasions; else pass.
         """
         color = board.get_current_player().get_color()
+        size = board.size
         seen = previous_positions(board) if self.avoid_repetition else set()
         captured = single_captures(board) if self.max_ko_captures > 0 else None
 
         def allowed(candidate: int) -> bool:
-            outcome = move_outcome(board, index_to_row_col(candidate), color)
+            outcome = move_outcome(board, index_to_row_col(candidate, size), color)
             if outcome.key in seen:
                 return False
             return not (
@@ -352,18 +355,18 @@ class NetworkPicker:
         if allowed(index):
             return index
         candidates = ranking.legal.copy()
-        candidates[PASS_INDEX] = False
+        candidates[pass_index(size)] = False
         candidates[index] = False
         if self.pass_when_settled:
             classes = classify_points(board, color)
             for point in classes.pointless | classes.invasion:
-                candidates[row_col_to_index(*point)] = False
+                candidates[row_col_to_index(*point, size)] = False
         score = ranking.weights * 2.0 + ranking.prior
         for candidate in np.argsort(-score, kind="stable"):
             candidate = int(candidate)
             if candidates[candidate] and allowed(candidate):
                 return candidate
-        return PASS_INDEX
+        return pass_index(size)
 
     def _choose(self, weights: np.ndarray, sample: bool) -> int:
         if sample and weights.sum() > 0:
@@ -415,10 +418,7 @@ class NetworkPicker:
         legal = np.zeros(probs.size, dtype=np.bool_)
         color = board.get_current_player().get_color()
         for move in board.get_legal_moves(color):
-            if move.is_passed():
-                legal[PASS_INDEX] = True
-            else:
-                legal[row_col_to_index(*move.get_position())] = True
+            legal[row_col_to_index(*move.get_position(), board.size)] = True
         probs = np.where(legal, probs, 0.0)
         if probs.sum() == 0:
             probs = legal.astype(np.float64)
@@ -431,8 +431,8 @@ class GtpEngine:
     The GTP command loop. It keeps the game record as a :class:`Board` and asks
     its :class:`MovePicker` for a move on ``genmove``.
 
-    Only 19x19 is supported, since the network is 19x19 only. Time-control
-    commands are accepted and ignored: strength is set by the simulation count.
+    `boardsize` accepts 9 and 19, unless the picker says its network cannot play
+    that size (v1 networks are 19x19 only). Time-control commands are accepted and ignored: strength is set by the simulation count.
     """
 
     def __init__(
@@ -519,13 +519,18 @@ class GtpEngine:
     def _boardsize(self, args: list[str]) -> str:
         if len(args) != 1 or not args[0].isdigit():
             raise GtpError("syntax error")
-        if int(args[0]) != BOARD_SIZE:
+        size = int(args[0])
+        supports = getattr(self.picker, "supports_board_size", None)
+        if size not in SUPPORTED_BOARD_SIZES or (
+            callable(supports) and not supports(size)
+        ):
             raise GtpError("unacceptable size")
+        self.board = new_board(size)
         self._clear_board([])
         return ""
 
     def _clear_board(self, args: list[str]) -> str:
-        self.board = new_board()
+        self.board = new_board(self.board.size)
         self.last_winrate = None
         reset = getattr(self.picker, "reset", None)
         if callable(reset):
@@ -543,7 +548,7 @@ class GtpEngine:
         if len(args) != 2:
             raise GtpError("syntax error")
         color = parse_color(args[0])
-        position = parse_vertex(args[1])
+        position = parse_vertex(args[1], self.board.size)
         try:
             self.board.place_move(position, color)
         except IllegalMoveError, GameOverError:
@@ -576,11 +581,12 @@ class GtpEngine:
 
     def _showboard(self, args: list[str]) -> str:
         symbols = {BLACK_COLOR: "X", WHITE_COLOR: "O", EMPTY_COLOR: "."}
-        letters = "ABCDEFGHJKLMNOPQRST"
+        size = self.board.size
+        letters = "ABCDEFGHJKLMNOPQRST"[:size]
         lines = ["   " + " ".join(letters)]
-        for row in range(BOARD_SIZE - 1, -1, -1):
+        for row in range(size - 1, -1, -1):
             cells = " ".join(
-                symbols[self.board.state[row][col].color] for col in range(BOARD_SIZE)
+                symbols[self.board.state[row][col].color] for col in range(size)
             )
             lines.append(f"{row + 1:2d} {cells}")
         return "\n" + "\n".join(lines)

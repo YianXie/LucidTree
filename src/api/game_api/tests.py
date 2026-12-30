@@ -16,6 +16,7 @@ from api.game_api.serializers import (
 from api.game_api.services import analyze
 from lucidtree.constants import BLACK_COLOR, PASS_MOVE_POSITION, WHITE_COLOR
 from lucidtree.go.exceptions import BadRequestError
+from lucidtree.nn.model import PolicyValueNetwork, ResNetPolicyValueNetwork
 
 # fmt: on
 
@@ -254,17 +255,37 @@ class TestNineByNine:
         assert response.status_code == 200
         assert mock_winrate.call_args.kwargs["board_size"] == 9
 
-    @pytest.mark.parametrize("path", ["analyze", "winrate"])
-    @pytest.mark.parametrize("params", [{}, {"model": "v3"}])
+    @pytest.mark.parametrize(("path", "status"), [("analyze", 200), ("winrate", 400)])
     @patch("lucidtree.engine.analysis.load_model")
-    def test_own_models_are_a_400_that_points_to_katago(
-        self, mock_load: Any, path: str, params: dict[str, Any]
+    def test_19x19_model_gives_moves_but_no_winrate(
+        self, mock_load: Any, path: str, status: int
     ) -> None:
-        response = self._post(path, moves=[["B", "E5"]], params=params)
+        mock_load.return_value = ResNetPolicyValueNetwork(blocks=1, channels=8)
+        params = {"num_simulations": 2} if path == "analyze" else {}
+        response = self._post(path, algo="mcts", moves=[], params=params)
+        assert response.status_code == status, response.data
+        if status == 400:
+            assert "trained on 19x19" in response.data["detail"]
+
+    @patch("lucidtree.engine.analysis.load_model")
+    def test_9x9_model_gives_winrates(self, mock_load: Any) -> None:
+        model = ResNetPolicyValueNetwork(blocks=1, channels=8)
+        model.trained_board_size = 9
+        mock_load.return_value = model
+        response = self._post("winrate", moves=[["B", "J9"]], params={})
+        assert response.status_code == 200, response.data
+        assert len(response.data["winrate"]) == 1
+
+    @pytest.mark.parametrize("path", ["analyze", "winrate"])
+    @patch("lucidtree.engine.analysis.load_model")
+    def test_v1_model_is_a_400_that_points_to_katago(
+        self, mock_load: Any, path: str
+    ) -> None:
+        mock_load.return_value = PolicyValueNetwork()
+        response = self._post(path, algo="nn", moves=[["B", "E5"]], params={})
         assert response.status_code == 400
         assert "19x19" in response.data["detail"]
         assert "katago" in response.data["detail"]
-        mock_load.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -596,6 +617,7 @@ class TestModelSelection:
         expected: str,
         api_client: APIClient,
     ) -> None:
+        mock_load.return_value.trained_board_size = 19
         response = api_client.post(
             "/api/winrate/",
             {"moves": [["B", "D4"]], "params": params},

@@ -8,6 +8,7 @@ from lucidtree.engine.analysis import _prediction_graphs, analyze_position
 from lucidtree.go.board import Board
 from lucidtree.go.exceptions import BadRequestError
 from lucidtree.go.player import Player
+from lucidtree.nn.model import PolicyValueNetwork
 
 
 def _make_board(size: int = BOARD_SIZE) -> Board:
@@ -55,7 +56,11 @@ def _to_play_black() -> Player:
 
 
 class TestAnalyzePositionBoardSizeValidation:
-    def test_non_19x19_raises_bad_request(self) -> None:
+    def test_v1_model_on_9x9_raises_bad_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model = PolicyValueNetwork()
+        monkeypatch.setattr("lucidtree.engine.analysis.load_model", lambda **kw: model)
         board = _make_board(size=9)
         black = _to_play_black()
         with pytest.raises(BadRequestError, match="19x19"):
@@ -70,7 +75,7 @@ class TestAnalyzePositionBoardSizeValidation:
             )
 
     def test_minimax_with_non_19x19_raises(self) -> None:
-        """analyze_position enforces 19x19 for all algos."""
+        """analyze_position enforces 19x19 for minimax."""
 
         board = _make_board(size=9)
         black = _to_play_black()

@@ -15,6 +15,7 @@ def generate_winrate(
     device: torch.device,
     temperature: float,
     model: PolicyValueModel,
+    board_size: int = BOARD_SIZE,
 ) -> list[dict[str, float]]:
     """
     Generate the winrate after each move of a game
@@ -25,11 +26,12 @@ def generate_winrate(
         device (torch.device): the device to use (e.g., cpu)
         temperature (float): the temperature to apply to the neural network
         model (PolicyValueModel): the nn model
+        board_size (int, optional): the size of the board. Defaults to 19.
 
     Returns:
         dict[str, float]: the winrate in the format {black: x, white: x}
     """
-    board = Board(BOARD_SIZE, Player.black(), Player.white())
+    board = Board(board_size, Player.black(), Player.white())
 
     winrates = []
     for color, move_position in moves:

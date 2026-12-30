@@ -13,11 +13,6 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from lucidtree.constants import BOARD_SIZE
-
-# 361 board points + pass: the length of a policy vector.
-NUM_POLICY_OUTPUTS = BOARD_SIZE * BOARD_SIZE + 1
-
 
 def _npz_length(path: Path, key: str = "X") -> int:
     """
@@ -236,7 +231,7 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     The v2 shards written by :mod:`lucidtree.nn.datasets.build_v2`.
 
     Each shard holds `X` as bit-packed planes (uint8, one row per position,
-    `planes` 0/1 planes of 19x19 before packing), plus `y_policy` and
+    `planes` 0/1 planes of `board_size` x `board_size` before packing), plus `y_policy` and
     `y_value`. Positions are stored in one orientation; with `augment=True`
     every read picks one of the 8 board symmetries at random and transforms
     the planes and the policy target together.
@@ -255,7 +250,7 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     (:func:`lucidtree.nn.evaluate.masked_value_mse`) but still trains the policy
     on them.
 
-    With `soft_policy=True` the policy target is a dense ``(batch, 362)`` float
+    With `soft_policy=True` the policy target is a dense ``(batch, size * size + 1)`` float
     distribution instead of a move index: the search's visit distribution
     (``pi_idx``/``pi_prob``, written by :mod:`lucidtree.selfplay`) where a shard
     has one, else a one-hot of ``y_policy``. With `policy_full_search_only`
@@ -297,6 +292,16 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
             self.planes = int(data["planes"])
             self.board_size = int(data["board_size"])
             self.has_search_value = "y_search_value" in data.files
+        self.num_policy_outputs = self.board_size * self.board_size + 1
+        # One shard per directory is enough: build_v2 and self-play write one size.
+        for shard in {p.parent: p for p in self.shard_paths}.values():
+            with np.load(shard) as data:
+                if int(data["board_size"]) != self.board_size:
+                    raise ValueError(
+                        f"{shard} is for {int(data['board_size'])}x"
+                        f"{int(data['board_size'])} boards, but {self.shard_paths[0]} "
+                        f"is for {self.board_size}x{self.board_size}"
+                    )
         self.has_soft_policy = any(_has_array(p, "pi_idx") for p in self.shard_paths)
 
     def _value_targets(self, data: dict[str, np.ndarray], local: Any) -> np.ndarray:
@@ -313,7 +318,8 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         if self.value_komi_range is not None and "komi" in data:
             low, high = self.value_komi_range
             komi = np.asarray(data["komi"][local], dtype=np.float32)
-            masked = (komi < low) | (komi > high)
+            # NaN komi (see build_v2.equivalent_komi) is out of every range.
+            masked = ~((komi >= low) & (komi <= high))
             if not self.mask_pro_komi:
                 if "selfplay" in data:
                     masked &= np.asarray(data["selfplay"][local]) == 1
@@ -348,10 +354,10 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         return arrays
 
     def _policy_targets(self, data: dict[str, np.ndarray], local: Any) -> np.ndarray:
-        """Dense policy targets (float32, ``(len(local), 362)``) for rows `local`."""
+        """Dense policy targets (float32, ``(len(local), size * size + 1)``) for rows `local`."""
         y_policy = np.asarray(data["y_policy"][local], dtype=np.int64)
         n = len(y_policy)
-        target = np.zeros((n, NUM_POLICY_OUTPUTS), dtype=np.float32)
+        target = np.zeros((n, self.num_policy_outputs), dtype=np.float32)
         if "pi_idx" in data:
             idx = np.asarray(data["pi_idx"][local], dtype=np.int64)
             prob = np.asarray(data["pi_prob"][local], dtype=np.float32)
@@ -376,7 +382,7 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
     def __getitem__(
         self, index: int
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
+        from lucidtree.nn.features_v2 import apply_symmetry, policy_permutations
 
         if self.soft_policy:
             x, policy, value = self.__getitems__([index])
@@ -390,7 +396,7 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         if self.augment:
             symmetry = int(self._generator().integers(8))
             x = apply_symmetry(x, symmetry)
-            y_p = int(POLICY_PERMUTATIONS[symmetry][y_p])
+            y_p = int(policy_permutations(size)[symmetry][y_p])
         return (
             torch.from_numpy(x.astype(np.float32)),
             torch.tensor(y_p, dtype=torch.int64),
@@ -413,14 +419,14 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
         The result is already a batch, so the DataLoader must not collate it
         again: pass ``collate_fn=identity_collate``.
         """
-        from lucidtree.nn.features_v2 import POLICY_PERMUTATIONS, apply_symmetry
+        from lucidtree.nn.features_v2 import apply_symmetry, policy_permutations
 
         n = len(indices)
         size = self.board_size
         packed = None
         y_policy = np.empty(n, dtype=np.int64)
         soft = (
-            np.empty((n, NUM_POLICY_OUTPUTS), dtype=np.float32)
+            np.empty((n, self.num_policy_outputs), dtype=np.float32)
             if self.soft_policy
             else None
         )
@@ -447,11 +453,12 @@ class PackedPolicyValueDataset(NPZPolicyValueDataset):
             for symmetry in np.unique(symmetries):
                 mask = symmetries == symmetry
                 x[mask] = apply_symmetry(x[mask], int(symmetry))
-            y_policy = POLICY_PERMUTATIONS[symmetries, y_policy]
+            permutations = policy_permutations(size)
+            y_policy = permutations[symmetries, y_policy]
             if soft is not None:
-                # Move i of row r lands at POLICY_PERMUTATIONS[symmetry_r][i].
+                # Move i of row r lands at permutations[symmetry_r][i].
                 moved = np.empty_like(soft)
-                moved[np.arange(n)[:, None], POLICY_PERMUTATIONS[symmetries]] = soft
+                moved[np.arange(n)[:, None], permutations[symmetries]] = soft
                 soft = moved
         return (
             torch.from_numpy(x.astype(np.float32)),

@@ -139,7 +139,7 @@ The Django REST Framework API lives in `src/api/`. Start it with `make runserver
 
 Notes on `/analyze/`:
 
-- `board_size` is 19 (default) or 9, on `/analyze/` and `/winrate/`. 9×9 needs `params.model: "katago"`: LucidTree's own networks are trained on 19×19 only, so any other engine answers a 9×9 request with a 400.
+- `board_size` is 19 (default) or 9, on `/analyze/` and `/winrate/`. On 9×9, `params.model` can be `"katago"` or a LucidTree network with the v2 architecture (v2, v3 or a 9×9 fine-tune). A network trained only on 19×19 gives usable moves there but wrong winrates, so `/winrate/` answers it with a 400. v1 and minimax are 19×19 only.
 - `algo` is `mcts`, `nn` (network only, no search) or `minimax`. `params.model` picks a checkpoint by name (default `v3`).
 - `komi` (default 6.5) and `rules` (`japanese` or `chinese`) only affect end-of-game scoring (terminal nodes in MCTS, every leaf in minimax). The network has no komi input, so `nn` results and most of an MCTS search ignore komi.
 - `params.seed` makes a request reproducible without affecting other requests.
@@ -301,6 +301,17 @@ uv run python -m lucidtree.nn.train --arch v3 --epochs 5    # reads data/process
 ```
 
 `--arch v3` uses the v2 architecture and schedule, with defaults of `data/processed_v3`, `models/v3.pt` and 5 epochs (the data is about 7× larger). See [MODEL_VERSIONS.md](MODEL_VERSIONS.md) for what changed in each version.
+
+**Fine-tuning for 9×9.** The v2 architecture has no fixed board size, so v3 can be fine-tuned on the 9×9 games in the same kata1 archives. This trains the value head for komi 6.5 under Chinese rules; games under other rules count at the equivalent komi:
+
+```bash
+uv run python -m lucidtree.nn.datasets.build_v2 --board-size 9 --input data/raw/kata1/sgf --output data/processed_9x9 \
+    --kata1-min-komi 4 --kata1-max-komi 10 --min-moves 10
+uv run python -m lucidtree.nn.train --arch v3 --init-from models/v3.pt --data data/processed_9x9 --out models/v3-9x9.pt \
+    --value-komi-range 5.5 6.5 --lr 2e-4 --warmup-steps 200 --epochs 10 --amp off
+```
+
+Measure it with `scripts.match --board-size 9 --komi 6.5`.
 
 **The v3 run.** 5 epochs on the 28.9M training positions (pro + kata1; about 145M positions seen, batch 256, ~41 h on an Apple-silicon GPU) reached 46.5% top-1 and 79.2% top-5 move accuracy on the test set (test loss 2.527). Validation loss was still falling at the end (2.524, down from 2.543 after epoch 4), unlike v2's, which levelled off. The validation and test sets mix pro and kata1 positions, so these accuracies are not comparable with v2's pro-only numbers.
 

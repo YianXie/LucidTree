@@ -194,13 +194,17 @@ class GameResult:
 
 
 def load_openings(
-    paths: Iterable[Path], num_moves: int, *, rng: random.Random | None = None
+    paths: Iterable[Path],
+    num_moves: int,
+    *,
+    rng: random.Random | None = None,
+    board_size: int = BOARD_SIZE,
 ) -> list[list[ColoredMove]]:
     """
     Read the first `num_moves` moves of every usable SGF game under `paths`
     (files, or directories searched recursively).
 
-    Games are skipped if they are not 19x19, have setup stones (handicap), are
+    Games are skipped if they are not `board_size` (19), have setup stones (handicap), are
     shorter than `num_moves`, contain a pass within the opening, or fail to
     parse or replay legally. Duplicate openings are dropped. The result is
     shuffled with `rng` when one is given.
@@ -217,7 +221,7 @@ def load_openings(
         except ValueError, OSError:
             continue
         root = game.get_root()
-        if game.get_size() != BOARD_SIZE or root.has_property("AB"):
+        if game.get_size() != board_size or root.has_property("AB"):
             continue
         if root.has_property("AW") or root.has_property("HA"):
             continue
@@ -231,7 +235,7 @@ def load_openings(
             moves.append((BLACK_COLOR if color == "b" else WHITE_COLOR, point))
             if len(moves) == num_moves:
                 break
-        if len(moves) < num_moves or not _replays_legally(moves):
+        if len(moves) < num_moves or not _replays_legally(moves, board_size):
             continue
         key = tuple(moves)
         if key not in seen:
@@ -242,8 +246,8 @@ def load_openings(
     return openings
 
 
-def _replays_legally(moves: list[ColoredMove]) -> bool:
-    board = new_board()
+def _replays_legally(moves: list[ColoredMove], board_size: int) -> bool:
+    board = new_board(board_size)
     try:
         for color, position in moves:
             board.place_move(position, color)
@@ -287,6 +291,7 @@ def play_game(
     rules: str,
     max_moves: int,
     referee: GtpClient | None = None,
+    board_size: int = BOARD_SIZE,
 ) -> GameResult:
     """
     Play one game. `engines` and `names` map BLACK_COLOR / WHITE_COLOR to the
@@ -298,7 +303,7 @@ def play_game(
     caller should restart engines whose process died.
     """
     start = time.monotonic()
-    board = new_board()
+    board = new_board(board_size)
     record: list[str] = []
     result = GameResult(
         index=index,
@@ -319,7 +324,7 @@ def play_game(
     # Set up both engines and replay the opening on them.
     for color, engine in engines.items():
         try:
-            engine.send(f"boardsize {BOARD_SIZE}")
+            engine.send(f"boardsize {board_size}")
             engine.send("clear_board")
             engine.send(f"komi {komi:g}")
         except (GtpError, EngineError) as exc:
@@ -354,7 +359,7 @@ def play_game(
             record.append(f"{letter} resign")
             return finish(other_letter, "resign", f"{other_letter}+R")
         try:
-            position = parse_vertex(reply)
+            position = parse_vertex(reply, board_size)
             board.place_move(position, color)
         except GtpError, IllegalMoveError, GameOverError:
             result.error = f"{names[color]} played illegal move {reply!r}"
@@ -385,7 +390,7 @@ def _score(
 ) -> tuple[str | None, str]:
     if referee is not None:
         try:
-            referee.send(f"boardsize {BOARD_SIZE}")
+            referee.send(f"boardsize {board.size}")
             referee.send("clear_board")
             referee.send(f"komi {komi:g}")
             for entry in record:
@@ -500,9 +505,11 @@ def sprt_status(scores: list[float], config: SprtConfig) -> SprtResult:
     return SprtResult(llr=llr, lower=lower, upper=upper, decision=decision)
 
 
-def write_sgf(path: Path, result: GameResult, komi: float) -> None:
+def write_sgf(
+    path: Path, result: GameResult, komi: float, board_size: int = BOARD_SIZE
+) -> None:
     """Save a finished game as SGF."""
-    game = sgf.Sgf_game(size=BOARD_SIZE)
+    game = sgf.Sgf_game(size=board_size)
     root = game.get_root()
     root.set("PB", result.black)
     root.set("PW", result.white)
@@ -512,7 +519,7 @@ def write_sgf(path: Path, result: GameResult, komi: float) -> None:
         letter, vertex = entry.split()
         if vertex == "resign":
             break
-        position = parse_vertex(vertex)
+        position = parse_vertex(vertex, board_size)
         point = None if position == PASS_MOVE_POSITION else position
         game.extend_main_sequence().set_move(letter.lower(), point)
     path.write_bytes(game.serialise())
@@ -529,6 +536,7 @@ class MatchConfig:
     komi: float = 7.5
     rules: str = "chinese"
     max_moves: int = 450
+    board_size: int = BOARD_SIZE
     openings: list[list[ColoredMove]] = field(default_factory=list)
     referee: str | None = None
     out_dir: Path | None = None
@@ -628,6 +636,7 @@ def run_match(
                     komi=config.komi,
                     rules=config.rules,
                     max_moves=config.max_moves,
+                    board_size=config.board_size,
                     referee=ref,
                 )
                 if result.error:
@@ -640,7 +649,12 @@ def run_match(
                 with lock:
                     results.append(result)
                     if sgf_dir and result.moves:
-                        write_sgf(sgf_dir / f"game{index:04d}.sgf", result, config.komi)
+                        write_sgf(
+                            sgf_dir / f"game{index:04d}.sgf",
+                            result,
+                            config.komi,
+                            config.board_size,
+                        )
                     if jsonl:
                         with jsonl.open("a") as handle:
                             handle.write(json.dumps(asdict(result)) + "\n")

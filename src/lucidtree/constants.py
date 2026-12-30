@@ -7,7 +7,8 @@ The default board size
 
 SUPPORTED_BOARD_SIZES = (9, 19)
 """
-The board sizes a request may ask for (only KataGo plays anything but 19)
+The board sizes a request may ask for. LucidTree's v2-architecture networks and
+KataGo play both; v1 networks and minimax are 19x19 only
 """
 
 EMPTY_COLOR = 0
@@ -52,7 +53,8 @@ The channel size for the encoded board in encode_position
 
 PASS_INDEX = BOARD_SIZE * BOARD_SIZE
 """
-The index of a pass for the CNN Tensor
+The index of a pass for the CNN Tensor on a 19x19 board. On a board of size n
+it is n * n: see `coordinates.pass_index`
 """
 
 SHARD_SIZE = 50_000
